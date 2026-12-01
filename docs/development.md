@@ -500,8 +500,9 @@ them).
 If only this job fails or is rejected, the release is published all the
 same (the `release` environment then shows this job's failed deployment as
 its latest one): fix the settings and re-run the job (re-running the failed
-jobs runs only this one), or leave it; don't release a new version for it. Re-running
-it notifies the subscribed deployments again, without a new release. Unless
+jobs runs only this one), or leave it; don't release a new version for
+it. Re-running it notifies the subscribed deployments again, without a new
+release. Unless
 it failed on an invalid setting or with "Could not reach Pubgrade (curl exit
 status 6)" or "(… 7)" (no connection), Pubgrade may have registered the
 build all the same: check the repository's builds (`GET
