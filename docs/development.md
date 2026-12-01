@@ -481,20 +481,22 @@ these settings:
 
 | Setting | Kind | Where | Meaning |
 | --- | --- | --- | --- |
-| `PUBGRADE_URL` | Variable | Repository | Base URL of the Pubgrade API, with `https://`. Switches the notification on. |
-| `PUBGRADE_REPOSITORY_ID` | Variable | Repository, or the `release` environment | The identifier from registering the repository in Pubgrade |
+| `PUBGRADE_URL` | Variable | Organization | Base URL of the Pubgrade API, with `https://` |
+| `PUBGRADE_REPOSITORY_ID` | Variable | Repository | The identifier from registering the repository in Pubgrade. Switches the notification on. |
 | `PUBGRADE_TOKEN` | Secret | The `release` environment | The access token from registering the repository in Pubgrade |
 
-Without `PUBGRADE_URL`, the job is skipped (as in forks), so releases don't
-wait for its approval. Set `PUBGRADE_URL` for the repository, not in the
-`release` environment: a job's condition is evaluated before the job enters
-its environment, so a variable there doesn't switch the job on (and would
-override the repository's URL within the job). An organization variable
-would switch it on for every repository it is shared with, also those
-without a Pubgrade token. With `PUBGRADE_URL`, the job waits for an approval
-in the `release` environment, like pushing and publishing, and fails if one
-of the other settings is missing or invalid: the identifier and the token
-may only hold letters, digits, `.`, `~` and `-` (as Pubgrade issues them).
+`PUBGRADE_URL` is an organization variable, so every repository of the
+organization sees it. The notification is skipped until the repository
+variable `PUBGRADE_REPOSITORY_ID` is set too, i.e. until the repository is
+registered at Pubgrade (and in forks, which have neither), so releases don't
+wait for its approval. Set `PUBGRADE_REPOSITORY_ID` for the repository, not
+in the `release` environment: a job's condition is evaluated before the job
+enters its environment, so a variable there doesn't switch the job on. Once
+it is set, the secret `PUBGRADE_TOKEN` is required: the job waits for an
+approval in the `release` environment, like pushing and publishing, and
+fails if the token is missing or if the identifier or the token is invalid:
+both may only hold letters, digits, `.`, `~` and `-` (as Pubgrade issues
+them).
 If only this job fails or is rejected, the release is published all the
 same (the `release` environment then shows this job's failed deployment as
 its latest one): fix the settings and re-run the job (re-running the failed
@@ -638,10 +640,11 @@ Maintainers: the workflows rely on these repository settings:
   and a deployment policy that allows only tags `v*`;
 - the Docker Hub secrets (`DOCKERHUB_LOGIN`, `DOCKERHUB_TOKEN`) only in the
   two environments, not as repository secrets;
-- for Pubgrade (optional, see above): the repository variable
-  `PUBGRADE_URL` (not an environment variable, or the job never runs), the
-  variable `PUBGRADE_REPOSITORY_ID` (repository or `release` environment)
-  and the secret `PUBGRADE_TOKEN` in the `release` environment;
+- for Pubgrade (optional, see above): the organization variable
+  `PUBGRADE_URL`, and, once the repository is registered there, the
+  repository variable `PUBGRADE_REPOSITORY_ID` (not an environment
+  variable, or the job never runs) and the secret `PUBGRADE_TOKEN` in the
+  `release` environment;
 - a tag ruleset for `v*` that restricts who may create them and prevents
   moving or deleting them;
 - immutable releases;
