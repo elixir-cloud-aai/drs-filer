@@ -21,7 +21,8 @@ and clients:
   (`<namespace>|<sub>`, e.g., `https://login.example.org/oidc/|alice`), also
   with a single trusted issuer (see [User
   identifiers](configuration.md#user-identifiers)). Admins by group (the
-  default) are not affected. Roles granted to bare users before (`user:alice`)
+  default) are not affected, and DRS-Filer stores no users itself (objects
+  have no owners yet, #95). Roles granted to bare users before (`user:alice`)
   no longer apply: config overlays that name them in
   `security.access_control.policies` make the app refuse to start, and roles
   granted via FOCA's permissions API are lost. To keep them, set
@@ -47,8 +48,8 @@ and clients:
   info get `413 Payload Too Large`. Set a larger limit in an overlay if
   needed.
 - **Token before body:** writes without a valid token get `401
-  Unauthorized` also if their body is too large (`413` before), as the token
-  is checked before the body is read.
+  Unauthorized` also if their body is larger than the limit, as the token is
+  checked before the body is read.
 - **Patterns:** values with a trailing newline no longer match the patterns
   of the specification (e.g., `pageToken`), so they get `400 Bad Request`
   from the API's validation, as they did from DRS-Filer's own check.
