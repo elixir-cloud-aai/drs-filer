@@ -9,14 +9,16 @@ for the next page, unless they are the last one.
 from pathlib import Path
 from typing import Any
 
+from connexion import App
 from flask.testing import FlaskClient
+from foca.errors import InvalidFieldsProblem
 from jsonschema import Draft4Validator
 from pymongo.collection import Collection
 import pytest
 import yaml
 
 from drs_filer.app import create_app
-from drs_filer.ga4gh.drs.server import PAGE_TOKEN
+from drs_filer.ga4gh.drs.server import PAGE_TOKEN, ListDrsObjects
 from tests.conftest import admin_client
 from tests.mock_data import API, body, drs_object, validate_error
 
@@ -256,6 +258,24 @@ def test_invalid_page_token(client: FlaskClient, token: str) -> None:
     ]
     if token:
         assert token not in response.get_data(as_text=True)
+
+
+def test_page_token_checked_again(app: App) -> None:
+    """The controller refuses malformed tokens that the API lets through.
+
+    Connexion checks tokens against the pattern of the specification (FOCA
+    matches patterns at the end only), unless a patch of the specification
+    drops it; the controller checks them again.
+
+    Args:
+        app: Connexion app.
+    """
+    token = "0" * 24 + "\n"
+    with (
+        app.app.test_request_context(f"{API}/objects"),
+        pytest.raises(InvalidFieldsProblem),
+    ):
+        ListDrsObjects(pageToken=token)
 
 
 @pytest.mark.parametrize("stored_id", ["legacy", 7], ids=["string", "number"])

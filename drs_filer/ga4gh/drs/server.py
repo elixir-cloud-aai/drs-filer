@@ -132,8 +132,9 @@ def ListDrsObjects(
     its `_id`, so its place in the list. The page token is the `_id` of the
     last object of the previous page, as 24 hexadecimal digits
     (`PAGE_TOKEN`). Connexion checks it against the pattern of the
-    specification, which Python's regular expressions also match with a
-    newline at the end (`$`), so it is checked again here.
+    specification (FOCA matches patterns at the end only, also with a
+    newline), unless a patch of the specification drops the pattern, so it
+    is checked again here.
 
     Args:
         pageSize: Maximum number of objects of the page; by default
