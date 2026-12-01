@@ -50,7 +50,7 @@ errors; there is no access log unless Gunicorn is started with
 
 The
 [`Dockerfile`](https://github.com/elixir-cloud-aai/drs-filer/blob/dev/Dockerfile)
-builds the image on FOCA's image (`elixircloud/foca:0.22.0-py3.12`, with the
+builds the image on FOCA's image (`elixircloud/foca:0.23.0-py3.12`, with the
 FOCA release that `uv.lock` locks, Python 3.12), pinned by digest:
 
 - **Locked installs**: the runtime dependencies and the build requirements

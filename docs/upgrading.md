@@ -3,6 +3,56 @@
 Changes that need action when upgrading from earlier versions of the
 repository's default branch, newest first.
 
+## FOCA 0.23
+
+!!! warning "Breaking change"
+    Users are namespaced by their issuer, also with a single trusted
+    issuer: roles granted to bare users no longer apply.
+
+DRS-Filer is upgraded from FOCA 0.22 to FOCA 0.23 (#143), on the FOCA image
+`elixircloud/foca:0.23.0-py3.12` (Python 3.12, as before; see FOCA's
+[release notes](https://github.com/elixir-cloud-aai/foca/releases/tag/v0.23.0)
+and [migration guide](https://foca.readthedocs.io/en/v0.23.0/migration-0.23/)).
+The stored objects and service info need no changes. Check config overlays
+and clients:
+
+- **User identifiers (breaking for roles of users):** users are identified
+  by the `sub` claim of their tokens namespaced by the issuer
+  (`<namespace>|<sub>`, e.g., `https://login.example.org/oidc/|alice`), also
+  with a single trusted issuer (see [User
+  identifiers](configuration.md#user-identifiers)). Admins by group (the
+  default) are not affected. Roles granted to bare users before (`user:alice`)
+  no longer apply: config overlays that name them in
+  `security.access_control.policies` make the app refuse to start, and roles
+  granted via FOCA's permissions API are lost. To keep them, set
+  `namespace: ""` for the issuer before upgrading, which keeps its subjects
+  bare:
+
+    ```yaml
+    security:
+        auth:
+            issuers:
+                - issuer: https://login.example.org/oidc/
+                  namespace: ""
+    ```
+
+    Alternatively, name the users namespaced in `policies`, and rewrite the
+    roles stored via the permissions API with FOCA's `foca
+    namespace-subjects` (see the migration guide). Clients and scripts of
+    the permissions API must name users namespaced too.
+
+- **Request size limit:** request bodies are limited to 10 MiB by default
+  (`server.max_content_length`, which DRS-Filer didn't set; see [Request size
+  limit](configuration.md#request-size-limit)): larger objects or service
+  info get `413 Payload Too Large`. Set a larger limit in an overlay if
+  needed.
+- **Token before body:** writes without a valid token get `401
+  Unauthorized` also if their body is too large (`413` before), as the token
+  is checked before the body is read.
+- **Patterns:** values with a trailing newline no longer match the patterns
+  of the specification (e.g., `pageToken`), so they get `400 Bad Request`
+  from the API's validation, as they did from DRS-Filer's own check.
+
 ## Pages of the object list
 
 !!! warning "Breaking change"
