@@ -269,6 +269,13 @@ def test_release_notify() -> None:
         ),
         "git-tag": "${{ github.ref_name }}",
     }
+    # The same image as `IMAGE_NAME`, which `publish` tags
+    image_name = _release()["env"]["IMAGE_NAME"].removeprefix("docker.io/")
+    assert step["with"]["image"].startswith(f"{image_name}:")
+    # No other job uses Pubgrade's settings, so none waits for them
+    for name, job in jobs.items():
+        if name != "notify":
+            assert "PUBGRADE" not in json.dumps(job)
 
 
 def test_image_name() -> None:
