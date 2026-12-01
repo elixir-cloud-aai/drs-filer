@@ -234,21 +234,25 @@ def test_release_environment() -> None:
 
 
 def test_release_notify() -> None:
-    """`notify` registers the tagged image at Pubgrade, if it is configured.
+    """`notify` registers the tagged image at Pubgrade, once registered.
 
     It needs `publish`, which tags the image `X.Y.Z` (the deployments pull
     that tag), and nothing needs it, so that a failed notification never
-    holds up the release. Without the repository variable `PUBGRADE_URL`,
-    it is skipped (the condition is evaluated before the job enters its
-    environment, so it can't wait for an approval that serves nothing); its
-    token is a secret of the `release` environment, and its `GITHUB_TOKEN`
-    has no permissions.
+    holds up the release. `PUBGRADE_URL` is an organization variable, set
+    for every repository, so the job is skipped until the repository
+    variable `PUBGRADE_REPOSITORY_ID` is set too, i.e. until the repository
+    is registered at Pubgrade (the condition is evaluated before the job
+    enters its environment, so it can't wait for an approval that serves
+    nothing); its token is a secret of the `release` environment, and its
+    `GITHUB_TOKEN` has no permissions.
     """
     jobs = _release()["jobs"]
     notify = jobs["notify"]
     assert set(notify["needs"]) == {"prepare", "publish"}
     assert all("notify" not in job.get("needs", []) for job in jobs.values())
-    assert notify["if"] == "vars.PUBGRADE_URL != ''"
+    assert notify["if"] == (
+        "vars.PUBGRADE_URL != '' && vars.PUBGRADE_REPOSITORY_ID != ''"
+    )
     assert notify["environment"] == jobs["publish"]["environment"]
     assert notify["permissions"] == {}
     assert notify["timeout-minutes"] == 10
