@@ -129,6 +129,13 @@ security:
 Mappings are merged with those of the base config, but `group_mapping` has
 no entries there, so an overlay that sets it lists the admin groups, too.
 
+Rules and FOCA's permissions API can also give roles to single users, named
+by their identifier namespaced by issuer (`user:<namespace>|<sub>`, e.g.,
+`[g, "user:https://login.example.org/oidc/|alice", admin]`), also with a
+single trusted issuer; bare users (`user:alice`) apply to nobody, unless the
+issuer keeps its subjects bare with `namespace: ""` (see [User
+identifiers](configuration.md#user-identifiers)).
+
 ### Group membership changes
 
 Group memberships are those of the token: if the group claim is in the

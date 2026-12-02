@@ -74,6 +74,8 @@ paths:
           $ref: "#/components/responses/401Unauthorized"
         "403":
           $ref: "#/components/responses/403Forbidden"
+        "413":
+          $ref: "#/components/responses/413RequestTooLarge"
         "500":
           $ref: "#/components/responses/500InternalServerError"
   /objects:
@@ -163,6 +165,8 @@ paths:
           $ref: "#/components/responses/401Unauthorized"
         "403":
           $ref: "#/components/responses/403Forbidden"
+        "413":
+          $ref: "#/components/responses/413RequestTooLarge"
         "500":
           $ref: "#/components/responses/500InternalServerError"
   /objects/{object_id}:
@@ -204,6 +208,8 @@ paths:
           $ref: "#/components/responses/401Unauthorized"
         "403":
           $ref: "#/components/responses/403Forbidden"
+        "413":
+          $ref: "#/components/responses/413RequestTooLarge"
         "500":
           $ref: "#/components/responses/500InternalServerError"
     delete:

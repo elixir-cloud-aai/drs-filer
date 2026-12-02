@@ -10,7 +10,7 @@ FROM ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678
 ## `tests/test_image_build.py`), with Python 3.12. It has no pip, no build
 ## tools (compilers, headers, Git, curl, jq), and runs as a non-root user
 ## (UID 1000, group 0)
-FROM elixircloud/foca:0.22.0-py3.12@sha256:32219208c5b4254f877f78d40cb7bc7969d055dafc2e8cb1cdaf3fe578cd6fb6 AS base
+FROM elixircloud/foca:0.23.0-py3.12@sha256:e7f6ad7fe0456f20f652630c90d805fb777d2aa8de8a6b6b6865ee13b37d4cd9 AS base
 
 ##### BUILD #####
 ## Build the app's wheel, in a stage of its own, so that the image doesn't

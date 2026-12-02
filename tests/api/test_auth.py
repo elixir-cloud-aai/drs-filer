@@ -20,7 +20,7 @@ from werkzeug.test import TestResponse
 import yaml
 
 from drs_filer.app import create_app
-from tests.conftest import ADMIN, EDITOR, USER, make_headers
+from tests.conftest import ADMIN, EDITOR, ISSUER, USER, make_headers
 from tests.mock_data import ADDITIONS_SPEC, API, SERVICE_INFO, body, drs_object
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,6 +45,8 @@ BODIES = {
 WRITES_WITH_BODY = [(method, path) for method, path in WRITES if path in BODIES]
 # Marks the default body of an operation (`BODIES`) in `_request()`
 DEFAULT_BODY = object()
+# A request body larger than FOCA's default limit (10 MiB)
+TOO_LARGE = {"description": "x" * (10 * 1024 * 1024 + 1)}
 
 
 def _request(
@@ -148,6 +150,24 @@ def test_write_without_token_before_validation(
     """Writes without a token are refused before their body is validated."""
     response = _request(anonymous_client, method, path, ids, json={"invalid": 1})
     _assert_unauthorized(response)
+
+
+@pytest.mark.parametrize(("method", "path"), WRITES_WITH_BODY)
+def test_write_too_large(
+    anonymous_client: FlaskClient, ids: tuple[str, str], method: str, path: str
+) -> None:
+    """Too large bodies get `413`, but only with a valid token (else `401`).
+
+    FOCA limits request bodies to 10 MiB by default and checks tokens before
+    it reads bodies, so anonymous clients learn nothing about the limit.
+    """
+    response = _request(anonymous_client, method, path, ids, json=TOO_LARGE)
+    _assert_unauthorized(response)
+    response = _request(
+        anonymous_client, method, path, ids, json=TOO_LARGE, headers=make_headers()
+    )
+    assert response.status_code == 413, body(response)
+    assert body(response)["status"] == 413
 
 
 @pytest.mark.parametrize(
@@ -346,6 +366,81 @@ def test_editors_example(
     assert list(service_info.find({}, {"_id": False})) == before
     assert client.delete(url, headers=editor).status_code == 200
     assert objects.count_documents({}) == 0
+
+
+@pytest.mark.parametrize(
+    ("issuer", "user"),
+    [
+        pytest.param(ISSUER, f"user:{ISSUER}|{USER}", id="namespaced"),
+        pytest.param({"issuer": ISSUER, "namespace": ""}, f"user:{USER}", id="bare"),
+    ],
+)
+def test_users_in_rules(
+    mongo_client: MongoClient[dict[str, Any]],
+    overlay: Path,
+    issuer: str | dict[str, str],
+    user: str,
+) -> None:
+    """Rules name users with the issuer as namespace, or bare with `""`.
+
+    FOCA namespaces subjects by their issuer (`<issuer>|<sub>`), also with a
+    single trusted issuer; deployments that granted roles to bare users keep
+    them with the issuer's `namespace: ""` (see "FOCA 0.23" in
+    `docs/upgrading.md`).
+
+    Args:
+        mongo_client: MongoDB client of the app.
+        overlay: Config overlay of the test.
+        issuer: Trusted issuer, as configured.
+        user: User of the rule that makes the user an admin.
+    """
+    overlay.write_text(
+        yaml.safe_dump(
+            {
+                "security": {
+                    "auth": {"issuers": [issuer]},
+                    "access_control": {"policies": {"alice": ["g", user, "admin"]}},
+                }
+            }
+        )
+    )
+    client = create_app().app.test_client()
+    response = client.post(
+        f"{API}/objects/register", json=drs_object(), headers=make_headers(USER)
+    )
+    assert response.status_code == 200, body(response)
+    response = client.post(
+        f"{API}/objects/register", json=drs_object(), headers=make_headers(EDITOR)
+    )
+    assert response.status_code == 403, body(response)
+
+
+def test_bare_users_in_rules_fail_start(
+    mongo_client: MongoClient[dict[str, Any]], overlay: Path
+) -> None:
+    """The app refuses to start with rules naming users without a namespace.
+
+    Args:
+        mongo_client: MongoDB client of the app.
+        overlay: Config overlay of the test.
+    """
+    policies = {"alice": ["g", f"user:{USER}", "admin"]}
+    overlay.write_text(
+        yaml.safe_dump({"security": {"access_control": {"policies": policies}}})
+    )
+    with pytest.raises(ValueError, match="alice"):
+        create_app()
+
+
+@pytest.mark.parametrize(("method", "path"), WRITES_WITH_BODY)
+def test_spec_too_large(method: str, path: str) -> None:
+    """Writes with a request body declare `413` for too large bodies."""
+    operation = yaml.safe_load(ADDITIONS_SPEC.read_text())["paths"][path][method]
+    if "requestBody" not in operation:
+        pytest.skip("No request body")
+    assert operation["responses"]["413"] == {
+        "$ref": "#/components/responses/413RequestTooLarge"
+    }
 
 
 def test_spec_security() -> None:
