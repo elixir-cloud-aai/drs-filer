@@ -264,8 +264,9 @@ def test_page_token_checked_again(app: App) -> None:
     """The controller refuses malformed tokens that the API lets through.
 
     Connexion checks tokens against the pattern of the specification (FOCA
-    matches patterns at the end only), unless a patch of the specification
-    drops it; the controller checks them again.
+    anchors `$` at the very end, so a trailing newline doesn't match),
+    unless a patch of the specification drops it; the controller checks
+    them again.
 
     Args:
         app: Connexion app.

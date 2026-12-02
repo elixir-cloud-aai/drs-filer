@@ -237,8 +237,9 @@ only: by default, the Ingress has no TLS (`https.enabled: false`) and
 serves plain HTTP, so TLS must be terminated in front of the cluster (e.g.,
 by a load balancer); Helm's notes after installing say so.
 
-By default, the app has no size limit of request bodies (set one in bytes
-with `config.server.max_content_length`) and no rate limits, and the chart
+By default, the app limits request bodies to 10 MiB (FOCA's default; set
+another limit in bytes with `config.server.max_content_length`) and has no
+rate limits, and the chart
 sets none at the proxy: for production, limit both at the ingress controller
 or Gateway (see the library chart's documentation, linked above;
 ingress-nginx limits request bodies to 1 MiB by default).

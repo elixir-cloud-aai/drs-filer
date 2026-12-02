@@ -25,7 +25,8 @@ and clients:
   have no owners yet, #95). Roles granted to bare users before (`user:alice`)
   no longer apply: config overlays that name them in
   `security.access_control.policies` make the app refuse to start, and roles
-  granted via FOCA's permissions API are lost. To keep them, set
+  granted via FOCA's permissions API apply to nobody (they stay stored, and
+  FOCA warns on startup). To keep them, set
   `namespace: ""` for the issuer before upgrading, which keeps its subjects
   bare:
 

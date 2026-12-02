@@ -136,7 +136,8 @@ yet, #95); these identifiers name users in rules of
 `security.access_control.policies` (`user:<namespace>|<sub>`, e.g., `[g,
 "user:https://login.example.org/oidc/|alice", admin]`) and in roles granted
 via FOCA's permissions API (`/admin/access-control/`). Bare users
-(`user:alice`) in `policies` make the app refuse to start; granted via the
+(`user:alice`) in `policies` make the app refuse to start (with the app's
+access control model; a custom model only gets a warning); granted via the
 permissions API, they apply to nobody. An issuer may get a shorter
 `namespace` (e.g., `ls`; it must not change later, and must differ from
 those of the other trusted issuers, or the app refuses to start):
