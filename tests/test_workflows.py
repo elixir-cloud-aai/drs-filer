@@ -36,10 +36,15 @@ RELEASE_JOBS = {
     "push": "Push release image",
     "scan": "Scan release image",
     "publish": "Publish release",
+    "notify": "Notify Pubgrade",
 }
 # Third-party actions are pinned to a full commit, with the version as comment
 PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 SCAN_ACTION = "elixir-cloud-aai/.github/actions/scan-image"
+# Pubgrade's action that registers a release image, pinned to v0.3.0
+NOTIFY_ACTION = (
+    "elixir-cloud-aai/Pubgrade/actions/notify@344a58adc1c871135f86c404eb33ed91011886ad"
+)
 # A chart file name as the release workflow packages it
 CHART = "drs-filer-1.2.3.tgz"
 # The digest of a release run's image, and another one
@@ -219,12 +224,58 @@ def test_secrets_in_environments() -> None:
 
 
 def test_release_environment() -> None:
-    """Both release jobs with credentials need approval in `release`."""
+    """The release jobs with credentials need approval in `release`."""
     jobs = _release()["jobs"]
     assert jobs["push"]["environment"] == "release"
     assert jobs["publish"]["environment"]["name"] == "release"
+    assert jobs["notify"]["environment"]["name"] == "release"
     assert "environment" not in jobs["prepare"]
     assert "environment" not in jobs["scan"]
+
+
+def test_release_notify() -> None:
+    """`notify` registers the tagged image at Pubgrade, once registered.
+
+    It needs `publish`, which tags the image `X.Y.Z` (the deployments pull
+    that tag), and nothing needs it, so that a failed notification never
+    holds up the release. `PUBGRADE_URL` is an organization variable, set
+    for every repository, so the job is skipped until the repository
+    variable `PUBGRADE_REPOSITORY_ID` is set too, i.e. until the repository
+    is registered at Pubgrade (the condition is evaluated before the job
+    enters its environment, so it can't wait for an approval that serves
+    nothing); its token is a secret of the `release` environment, and its
+    `GITHUB_TOKEN` has no permissions.
+    """
+    jobs = _release()["jobs"]
+    notify = jobs["notify"]
+    assert set(notify["needs"]) == {"prepare", "publish"}
+    assert all("notify" not in job.get("needs", []) for job in jobs.values())
+    assert notify["if"] == (
+        "vars.PUBGRADE_URL != '' && vars.PUBGRADE_REPOSITORY_ID != ''"
+    )
+    assert notify["environment"] == jobs["publish"]["environment"]
+    assert notify["permissions"] == {}
+    assert notify["timeout-minutes"] == 10
+    (step,) = notify["steps"]
+    assert step["uses"] == NOTIFY_ACTION
+    assert step["with"] == {
+        "url": "${{ vars.PUBGRADE_URL }}",
+        "repository-id": "${{ vars.PUBGRADE_REPOSITORY_ID }}",
+        "token": "${{ secrets.PUBGRADE_TOKEN }}",
+        # The tag that `publish` pushed, without `docker.io/`
+        "image": (
+            "${{ vars.DOCKERHUB_ORG || 'elixircloud' }}/drs-filer:"
+            "${{ needs.prepare.outputs.version }}"
+        ),
+        "git-tag": "${{ github.ref_name }}",
+    }
+    # The same image as `IMAGE_NAME`, which `publish` tags
+    image_name = _release()["env"]["IMAGE_NAME"].removeprefix("docker.io/")
+    assert step["with"]["image"].startswith(f"{image_name}:")
+    # No other job uses Pubgrade's settings, so none waits for them
+    for name, job in jobs.items():
+        if name != "notify":
+            assert "PUBGRADE" not in json.dumps(job)
 
 
 def test_image_name() -> None:
