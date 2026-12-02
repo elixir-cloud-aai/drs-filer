@@ -1,7 +1,7 @@
 # Configuration
 
 DRS-Filer is configured with a [FOCA](https://foca.readthedocs.io/)
-configuration (FOCA 0.22; see [FOCA's configuration
+configuration (FOCA 0.23; see [FOCA's configuration
 reference](https://foca.readthedocs.io/en/latest/configuration/)):
 [`drs_filer/config.yaml`](https://github.com/elixir-cloud-aai/drs-filer/blob/dev/drs_filer/config.yaml),
 which is installed with the package and part of the image. The comments in
@@ -124,6 +124,45 @@ rules by name (FOCA's [named
 entries](https://foca.readthedocs.io/en/latest/configuration/#named-entries)).
 Settings for specific identity providers belong to the documentation of the
 deployment, not here.
+
+### User identifiers
+
+Users are identified by the `sub` claim of their tokens, namespaced by the
+issuer (`<namespace>|<sub>`, by default with the issuer as namespace, e.g.,
+`https://login.example.org/oidc/|alice`), also if only one issuer is trusted
+(FOCA 0.23), so that trusting another issuer later changes nothing about
+what is stored. DRS-Filer stores no users itself (objects have no owners
+yet, #95); these identifiers name users in rules of
+`security.access_control.policies` (`user:<namespace>|<sub>`, e.g., `[g,
+"user:https://login.example.org/oidc/|alice", admin]`) and in roles granted
+via FOCA's permissions API (`/admin/access-control/`). Bare users
+(`user:alice`) in `policies` make the app refuse to start (with the app's
+access control model; a custom model only gets a warning); granted via the
+permissions API, they apply to nobody. An issuer may get a shorter
+`namespace` (e.g., `ls`; it must not change later, and must differ from
+those of the other trusted issuers, or the app refuses to start):
+
+```yaml
+security:
+    auth:
+        issuers:
+            - issuer: https://login.example.org/oidc/
+              namespace: ls
+```
+
+`namespace: ""` keeps the issuer's subjects bare (`alice`), as before FOCA
+0.23: for deployments with roles of users granted before (see [FOCA
+0.23](upgrading.md#foca-023)); new deployments shouldn't use it. See FOCA's
+[migration
+guide](https://foca.readthedocs.io/en/v0.23.0/migration-0.23/#subjects-are-always-namespaced-by-issuer).
+
+### Request size limit
+
+FOCA limits request bodies to 10 MiB (`server.max_content_length`; larger
+ones get `413 Payload Too Large`), and URL-encoded bodies, which the API
+doesn't take, to 500 kB (`server.max_form_memory_size`). Writes, which need
+a token, check the token first: requests without a valid token get `401
+Unauthorized`, whatever the size of their body.
 
 ## Host name
 

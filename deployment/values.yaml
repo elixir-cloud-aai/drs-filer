@@ -146,8 +146,8 @@ drsFiler:
     # Filters of the route's rule (`HTTPRouteFilter`s), e.g., an
     # `ExtensionRef` to a resource of the Gateway implementation that limits
     # body sizes or rates; the Gateway API has no standard for these, so
-    # also set the app's limit (`config.server.max_content_length`; none by
-    # default)
+    # also mind the app's limit (`config.server.max_content_length`; 10 MiB
+    # by default)
     filters: []
     # A second HTTPRoute (`<app>-https-redirect`) that redirects HTTP to
     # HTTPS (`301`), attached to the Gateway's HTTP listener(s) in
