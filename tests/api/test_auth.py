@@ -432,6 +432,17 @@ def test_bare_users_in_rules_fail_start(
         create_app()
 
 
+@pytest.mark.parametrize(("method", "path"), WRITES_WITH_BODY)
+def test_spec_too_large(method: str, path: str) -> None:
+    """Writes with a request body declare `413` for too large bodies."""
+    operation = yaml.safe_load(ADDITIONS_SPEC.read_text())["paths"][path][method]
+    if "requestBody" not in operation:
+        pytest.skip("No request body")
+    assert operation["responses"]["413"] == {
+        "$ref": "#/components/responses/413RequestTooLarge"
+    }
+
+
 def test_spec_security() -> None:
     """Writes require the bearer scheme; the specification's default is none.
 
