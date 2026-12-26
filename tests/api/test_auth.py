@@ -177,7 +177,7 @@ def test_write_too_large(
 @pytest.mark.parametrize(
     "token",
     [
-        pytest.param({"key": rsa.generate_private_key(65537, 2048)}, id="key"),
+        pytest.param({"key": rsa.generate_private_key(65537, 3072)}, id="key"),
         pytest.param({"expired": True}, id="expired"),
         pytest.param({"audience": "other-client"}, id="audience"),
         pytest.param({"issuer": "https://other.example.org/"}, id="issuer"),
