@@ -112,9 +112,9 @@ Registry](https://cloud-registry.readthedocs.io/en/latest/access-control/#roles-
 
   `GET /objects/<object_id>/permissions` lists the roles granted on an
   object, as `{"subject_type": "user", "subject": <user-id>, "role":
-  <role>}` (and `"subject_type": "group"` for [groups](#roles-of-groups)),
-  and `DELETE /objects/<object_id>/permissions/users/<user-id>` revokes
-  them. The last owner of an object can't be removed or downgraded (`409
+  <role>}` (and `"subject_type": "group"` for [groups](#roles-of-groups),
+  `"subject_type": "client"` for service clients, see below), and `DELETE
+  /objects/<object_id>/permissions/users/<user-id>` revokes them. The last owner of an object can't be removed or downgraded (`409
   Conflict`); delete the object instead.
 - **Maintainers** can delete access methods, but not replace or delete the
   object, or change its roles. DRS-Filer has no endpoints to add or replace
@@ -123,6 +123,18 @@ Registry](https://cloud-registry.readthedocs.io/en/latest/access-control/#roles-
 - [Admins](#admins) can do everything.
 - Everybody else gets `403 Forbidden` for changes of objects (`PUT` of a
   stored object included) and their roles, and for listing the roles.
+
+Objects that a service client registers (a client in
+`security.auth.service_clients`, with a token of its own) are owned by the
+client, or by the user it names if it may act for users
+(`on_behalf_of`, see FOCA's [service
+clients](https://foca.readthedocs.io/en/latest/access-control/)). The
+API has no endpoints for roles of clients: a client's owner role can't be
+revoked or changed, only the object deleted; and if the client is removed
+from `security.auth.service_clients`, its role no longer applies, and the
+objects that only it owns can then only be changed by admins. Have
+clients grant an owner to a user or group after registering, or act for
+users.
 
 Roles on a bundle (an object with `contents`) apply to the bundle only, not
 to the objects it lists; listing an object in a bundle needs no role on it,

@@ -319,6 +319,7 @@ def make_token(
     issuer: str = ISSUER,
     audience: str = AUDIENCE,
     expired: bool = False,
+    claims: dict[str, Any] | None = None,
 ) -> str:
     """Get an access token for a user, signed by the identity provider.
 
@@ -333,21 +334,23 @@ def make_token(
         audience: Audience of the token (`aud` claim).
         expired: Whether the token expired (10 minutes ago); otherwise, it
             expires in 5 minutes.
+        claims: Further claims, for example `client_id` of service tokens.
 
     Returns:
         The token.
     """
     now = int(time.time())
-    claims: dict[str, Any] = {
+    payload: dict[str, Any] = {
         "aud": audience,
         "sub": user,
         "iss": issuer,
         "iat": now - 1200 if expired else now,
         "exp": now - 600 if expired else now + 300,
         GROUP_CLAIM: GROUPS.get(user, []),
+        **(claims or {}),
     }
     return jwt.encode(
-        claims,
+        payload,
         key,
         algorithm="RS256",
         # PyJWT omits `typ` if it is `None` (and sets `JWT` if it is missing)

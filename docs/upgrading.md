@@ -65,9 +65,9 @@ admins do everything. Check deployments and clients:
   namespace of an issuer later, or its users lose their roles.
 - **Identifiers of new objects:** `PUT /objects/{object_id}` with a new
   identifier that contains a comma or a line break, is `*`, `.` or `..`,
-  starts with `:` or `#`, or is too long gets `400 Bad Request`, as roles
-  can't be stored for it. Stored objects with such identifiers can still be
-  read, replaced and deleted by admins.
+  starts with `:`, or is too long gets `400 Bad Request`, as roles can't be
+  stored for it. Stored objects with such identifiers can still be read as
+  before, and replaced and deleted by admins.
 - **Concurrent changes:** `PUT /objects/{object_id}` gets `409 Conflict` if
   the object was deleted, or deleted and registered again, while it was
   replaced, and `403 Forbidden` if another user registered the identifier

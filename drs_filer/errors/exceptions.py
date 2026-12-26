@@ -202,8 +202,8 @@ exceptions = {
         "title": "Bad request",
         "detail": (
             "The identifier can't be used for objects: it must not contain "
-            "commas or line breaks, be `*`, `.` or `..`, start with `:` or "
-            "`#`, or be too long."
+            "commas or line breaks, be `*`, `.` or `..`, start with `:`, or "
+            "be too long."
         ),
         "status": 400,
     },

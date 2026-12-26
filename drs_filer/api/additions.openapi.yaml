@@ -319,7 +319,8 @@ paths:
     get:
       summary: List the roles on an object
       description: >-
-        List the roles granted on an object, to users and to groups. Only
+        List the roles granted on an object, to users, groups and service
+        clients. Only
         for owners of the object and admins.
       operationId: GetObjectPermissions
       x-openapi-router-controller: drs_filer.ga4gh.drs.permissions
@@ -841,7 +842,7 @@ components:
         role:
           $ref: "#/components/schemas/Role"
     ResourceRole:
-      description: Role of a user or group on an object.
+      description: Role of a user, group or service client on an object.
       type: object
       required:
         - subject_type

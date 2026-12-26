@@ -12,12 +12,10 @@ do everything, and alone list the objects and post the service info (see
 from datetime import UTC, datetime, timedelta
 from itertools import count
 from pathlib import Path
-import time
 from typing import Any
 from urllib.parse import quote
 
 from flask.testing import FlaskClient
-import jwt
 from pymongo import MongoClient
 from pymongo.collection import Collection
 import pytest
@@ -36,11 +34,9 @@ from tests.api.test_auth import NOAUTH_OVERLAY, _docs_example
 from tests.conftest import (
     ADMIN,
     ADMIN_GROUP,
-    AUDIENCE,
     COLLEAGUE,
     EDITOR,
     ISSUER,
-    KEY,
     USER,
     USERS_GROUP,
     make_headers,
@@ -384,7 +380,7 @@ def test_put_new_object(client: FlaskClient) -> None:
     assert body(_roles(client, "newobject")) == _owner(USER)
 
 
-@pytest.mark.parametrize("object_id", ["a,b", "a%0Ab"], ids=["comma", "line break"])
+@pytest.mark.parametrize("object_id", ["a,b", "a%0Ab", ":x", "%2A"])
 def test_put_object_unusable_id(
     client: FlaskClient, objects: Collection[dict[str, Any]], object_id: str
 ) -> None:
@@ -1028,25 +1024,8 @@ def test_service_client_owns(
         mongo_client: MongoDB client.
         overlay: Config overlay.
     """
-    overlay.write_text(
-        yaml.safe_dump(
-            {"security": {"auth": {"service_clients": [{"client_id": "svc"}]}}}
-        )
-    )
-    client = create_app().app.test_client()
-    now = int(time.time())
-    claims = {
-        "aud": AUDIENCE,
-        "sub": "svc",
-        "client_id": "svc",
-        "iss": ISSUER,
-        "iat": now,
-        "exp": now + 300,
-    }
-    token = jwt.encode(
-        claims, KEY, algorithm="RS256", headers={"kid": "rsa1", "typ": "at+jwt"}
-    )
-    headers = {"Authorization": f"Bearer {token}"}
+    client = _service_client_app(overlay)
+    headers = make_headers("svc", claims={"client_id": "svc"})
     response = client.post(f"{OBJECTS}/register", json=drs_object(), headers=headers)
     assert response.status_code == 200, body(response)
     object_id = body(response)
@@ -1059,3 +1038,53 @@ def test_service_client_owns(
     ]
     response = client.delete(f"{OBJECTS}/{object_id}", headers=headers)
     assert response.status_code == 200, body(response)
+
+
+def _service_client_app(overlay: Path) -> FlaskClient:
+    """Get a test client of an app with the service client `svc`.
+
+    Args:
+        overlay: Config overlay.
+
+    Returns:
+        Test client.
+    """
+    overlay.write_text(
+        yaml.safe_dump(
+            {"security": {"auth": {"service_clients": [{"client_id": "svc"}]}}}
+        )
+    )
+    return create_app().app.test_client()
+
+
+def test_service_client_object_deleted_while_owned(
+    mongo_client: MongoClient[dict[str, Any]],
+    overlay: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The owner role of a service client is revoked if the object is gone.
+
+    Args:
+        mongo_client: MongoDB client.
+        overlay: Config overlay.
+        monkeypatch: Patch of granting the owner role.
+    """
+    client = _service_client_app(overlay)
+    objects = mongo_client[DB]["objects"]
+    add_owner = permissions.add_owner
+
+    def delete_first(path: str) -> Any:
+        objects.delete_one({"id": "newobject"})
+        return add_owner(path)
+
+    monkeypatch.setattr(permissions, "add_owner", delete_first)
+    headers = make_headers("svc", claims={"client_id": "svc"})
+    response = client.put(f"{OBJECTS}/newobject", json=drs_object(), headers=headers)
+    assert response.status_code == 200, body(response)
+    monkeypatch.setattr(permissions, "add_owner", add_owner)
+    objects.insert_one({**drs_object(), "id": "newobject"})
+    response = client.get(
+        f"{OBJECTS}/newobject/permissions", headers=make_headers(ADMIN)
+    )
+    assert response.status_code == 200, body(response)
+    assert body(response) == []

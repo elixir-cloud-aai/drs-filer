@@ -4,7 +4,8 @@ As for tools in TRS-Filer and services in Cloud Registry: any authenticated
 user may register objects and becomes their owner; roles on objects
 (`security.access_control.resource_roles`: `owner` and `maintainer`) are
 granted to users (by their identifier, the `sub` claim namespaced by its
-issuer) and to groups (values of the group claim), with FOCA's resource
+issuer) and to groups (values of the group claim), and objects that a
+service client registers are owned by the client, with FOCA's resource
 ownership helpers, which keep the last owner of an object (`409 Conflict`)
 and log changes of roles. What each role may do is decided by the policies
 in `config.yaml` (`security.access_control.policies`), which FOCA enforces;
