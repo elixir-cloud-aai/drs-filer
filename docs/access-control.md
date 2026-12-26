@@ -102,7 +102,10 @@ Registry](https://cloud-registry.readthedocs.io/en/latest/access-control/#roles-
   `<namespace>|<sub>`, also with a single trusted issuer, for example
   `https://login.example.org/oidc/|alice`; see [User
   identifiers](configuration.md#user-identifiers); encode it in URLs,
-  slashes may also be kept):
+  slashes may also be kept; users that no trusted issuer has, for example
+  bare ones like `alice`, get `400 Bad Request` with the code
+  `unknown-user`, unless the issuer keeps its subjects bare with
+  `namespace: ""`):
 
   ```bash
   curl -X PUT "http://localhost:8080/ga4gh/drs/v1/objects/<object_id>/permissions/users/<user-id>" \

@@ -477,10 +477,8 @@ def test_users_in_permissions_api(
     if status == 400:
         errors = [(e["pointer"], e["code"]) for e in body(response)["errors"]]
         assert errors == [("#/rule/v0", "unknown-user")]
-    # The role applies if it was granted
-    response = client.post(
-        f"{API}/objects/register", json=drs_object(), headers=make_headers(USER)
-    )
+    # The role applies if it was granted: only admins list the objects
+    response = client.get(f"{API}/objects", headers=make_headers(USER))
     assert response.status_code == (200 if status == 200 else 403), body(response)
 
 

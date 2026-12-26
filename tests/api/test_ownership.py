@@ -1088,3 +1088,26 @@ def test_service_client_object_deleted_while_owned(
     )
     assert response.status_code == 200, body(response)
     assert body(response) == []
+
+
+def test_grant_unknown_user(client: FlaskClient) -> None:
+    """Roles aren't granted to users that no trusted issuer has (FOCA 0.25).
+
+    Such users (for example bare ones) would apply to nobody.
+
+    Args:
+        client: Test client.
+    """
+    response = client.post(
+        f"{OBJECTS}/register", json=drs_object(), headers=make_headers(USER)
+    )
+    object_id = body(response)
+    response = client.put(
+        f"{OBJECTS}/{object_id}/permissions/users/{COLLEAGUE}",
+        json={"role": "maintainer"},
+        headers=make_headers(USER),
+    )
+    assert response.status_code == 400, body(response)
+    errors = [(e["parameter"], e["code"]) for e in body(response)["errors"]]
+    assert errors == [("userId", "unknown-user")]
+    assert body(_roles(client, object_id)) == _owner(USER)
