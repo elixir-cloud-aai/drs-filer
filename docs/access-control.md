@@ -272,6 +272,8 @@ example `[g, "user:https://login.example.org/oidc/|alice", admin]`), also
 with a single trusted issuer; bare users (`user:alice`) apply to nobody,
 unless the issuer keeps its subjects bare with `namespace: ""` (see [User
 identifiers](configuration.md#user-identifiers)).
+With the app's access control model, rules that name such users are refused:
+in `policies` on startup, and by the permissions API with `400`.
 
 ### Group membership changes
 
