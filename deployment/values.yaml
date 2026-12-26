@@ -23,7 +23,8 @@ hostName: ""
 # of the image's version); mappings are merged recursively, other values
 # (including lists) are replaced. Stored in a ConfigMap, so must not contain
 # secrets (see deployment/README.md, Configuration). Reads are public; writes
-# need an access token of an admin, so deployments must set the trusted token
+# need an access token (of any user to register objects, of an owner or
+# admin to change them), so deployments must set the trusted token
 # issuers (`security.auth.issuers`) and `security.auth.audience` (unless each
 # issuer has an `audience` of its own, or `security.auth.verify_audience` is
 # false), and map an admin group to the role `admin` (unless
