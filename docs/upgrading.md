@@ -3,6 +3,74 @@
 Changes that need action when upgrading from earlier versions of the
 repository's default branch, newest first.
 
+## Owners of objects
+
+!!! warning "Breaking changes"
+    Objects have owners and maintainers; any authenticated user can
+    register objects. The object list (`GET /objects`) needs an admin's
+    token.
+
+Objects have roles, as tools in TRS-Filer (#95; see [Roles on
+objects](access-control.md#roles-on-objects)): any authenticated user can
+register objects (`POST /objects/register`, or `PUT /objects/{object_id}`
+with a new identifier) and becomes their owner; owners replace and delete
+their objects, delete their access methods and manage their roles
+(`/objects/{object_id}/permissions`); maintainers delete access methods;
+admins do everything. Check deployments and clients:
+
+- **Objects stored before:** they have no owner, so only admins can change
+  them, until an admin grants an owner, for example with a token of an
+  admin:
+
+    ```bash
+    curl -X PUT "https://drs.example.org/ga4gh/drs/v1/objects/<object_id>/permissions/users/<user-id>" \
+      -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+      -d '{"role": "owner"}'
+    ```
+
+    `<user-id>` is the owner's `sub` claim namespaced by its issuer
+    (`<namespace>|<sub>`, see [User
+    identifiers](configuration.md#user-identifiers)), URL-encoded. Objects
+    without owners need no migration otherwise: they are served as before.
+- **Who may register:** users other than admins could not write before;
+  now any authenticated user of a trusted issuer (and audience) can
+  register objects. To keep registration for admins, remove the rule in an
+  overlay (`security.access_control.policies`, `register-objects: null`);
+  admins can still grant other users roles on single objects.
+- **Object list:** `GET /objects` needs an access token of an admin, as
+  only admins may list all objects (`401 Unauthorized` without a token, `403
+  Forbidden` for other users). Clients that list objects anonymously or as
+  other users get an object by its identifier (`GET
+  /objects/{object_id}`) instead. The rule `list-objects` is gone, and
+  `api/patches/login-for-reads.yaml` covers only `GET /objects/{object_id}`;
+  overlays that set `list-objects` (for example readers, see
+  [Readers](access-control.md#readers)) add a rule that has no effect, as
+  the list stays for admins: remove it.
+- **New rules and settings:** `security.access_control.resource_roles`
+  (`owner`, `maintainer`), `keep_group_subjects: true` and the rules
+  `register-objects`, `owners-*` and `maintainers-*` in the base config.
+  Overlays that give `security.access_control.policies` as a list replace
+  them, and must add them. Don't map groups to `owner` or `maintainer`
+  (`group_mapping`): FOCA refuses to start.
+- **Internal fields:** new and replaced objects store who registered them
+  and when, and when they last changed (`_createdBy`, `_createdAt`,
+  `_updatedAt`), which aren't served. Scripts that read objects from the
+  database and send them back as registrations (as in [Access methods
+  without identifiers](#access-methods-without-identifiers)) leave them out.
+- **Bare subjects:** owners are stored as namespaced users
+  (`<namespace>|<sub>`), unless the issuer keeps its subjects bare
+  (`namespace: ""`, see [FOCA 0.23](#foca-023)); don't change the
+  namespace of an issuer later, or its users lose their roles.
+- **Concurrent changes:** `PUT /objects/{object_id}` gets `409 Conflict` if
+  the object was deleted, or deleted and registered again, while it was
+  replaced, and `403 Forbidden` if another user registered the identifier
+  meanwhile; it never replaces an object other than the one it checked.
+- During a rolling update, pods of the earlier version still refuse writes
+  of users other than admins, and serve the object list without a token,
+  until they are replaced. To close that window, stop them before the new
+  ones start, as described in [Access tokens for
+  writes](#access-tokens-for-writes).
+
 ## FOCA 0.23
 
 !!! warning "Breaking change"
@@ -21,8 +89,9 @@ and clients:
   (`<namespace>|<sub>`, e.g., `https://login.example.org/oidc/|alice`), also
   with a single trusted issuer (see [User
   identifiers](configuration.md#user-identifiers)). Admins by group (the
-  default) are not affected, and DRS-Filer stores no users itself (objects
-  have no owners yet, #95). Roles granted to bare users before (`user:alice`)
+  default) are not affected, and DRS-Filer stored no users itself before
+  objects had owners (see [Owners of objects](#owners-of-objects)). Roles
+  granted to bare users before (`user:alice`)
   no longer apply: config overlays that name them in
   `security.access_control.policies` make the app refuse to start, and roles
   granted via FOCA's permissions API apply to nobody (they stay stored, and
@@ -476,7 +545,9 @@ them (was `500`, #127).
 
   with create_app().app.app_context():
       query = {"access_methods": {"$elemMatch": {"access_id": {"$exists": False}}}}
-      for obj in get_collection("objects").find(query, {"_id": 0}):
+      # Without the database fields of DRS-Filer, which aren't served
+      hidden = {"_id": 0, "_createdBy": 0, "_createdAt": 0, "_updatedAt": 0}
+      for obj in get_collection("objects").find(query, hidden):
           object_id = obj.pop("id")
           obj.pop("self_uri", None)
           for method in obj.get("access_methods", []):
@@ -486,10 +557,12 @@ them (was `500`, #127).
   ```
 
   It prints the identifier of each such object, and the object as stored,
-  without `id`, `self_uri` and the `access_id` of each access method, which
+  without `id`, `self_uri`, the `access_id` of each access method and the
+  internal fields (see [Owners of objects](#owners-of-objects)), which
   registrations don't accept. Like any start of the app, it serves the
   service info of the config again (see [Service info](#service-info)).
-- To make their access methods addressable, register them again
+- To make their access methods addressable, register them again, as an
+  admin or an owner of the object
   (`PUT /objects/{object_id}`, with the object as the script prints it; not
   as `GET /objects/{object_id}` returns it, which is without access URLs
   while these need login, see [Login for access URLs](#login-for-access-urls)):

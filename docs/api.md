@@ -30,7 +30,8 @@ endpoints](#passport-post-endpoints) follow the DRS schemas, which allow
 other fields.
 
 Reads (the `GET` endpoints), the service info, the API specification and
-the Swagger UI are public, except access URLs (`GET
+the Swagger UI are public, except the object list (`GET /objects`), which
+needs an access token of an admin, and access URLs (`GET
 /objects/{object_id}/access/{access_id}`), which need an access token of
 any user by default; while they do, objects are served without the
 `access_url` of their access methods (see [Requiring login for
@@ -39,10 +40,13 @@ public, or to require login for all reads); the authorization info of
 objects (`OPTIONS`) and the `authorizations` of access methods tell clients
 which reads need a token (see [Authorization
 info](access-control.md#authorization-info)). The endpoints of DRS-Filer that
-change objects and the service info (`POST /objects/register`, `PUT` and
-`DELETE` of objects, `DELETE` of access methods, `POST /service-info`) need
-an access token of an admin, sent as a bearer token (`Authorization: Bearer
-<token>`); see [Access control](access-control.md).
+change objects, their roles and the service info (`POST /objects/register`,
+`PUT` and `DELETE` of objects, `DELETE` of access methods,
+`/objects/{object_id}/permissions`, `POST /service-info`) need an access
+token, sent as a bearer token (`Authorization: Bearer <token>`): any
+authenticated user registers objects and becomes their owner, owners and
+maintainers change their objects, and only admins post the service info;
+see [Access control](access-control.md).
 
 ## Endpoints
 
@@ -57,12 +61,17 @@ an access token of an admin, sent as a bearer token (`Authorization: Bearer
 | `POST /objects/access` | DRS | Not implemented (`501`), see [Passport POST endpoints](#passport-post-endpoints) |
 | `OPTIONS /objects/{object_id}` | DRS | Get the authorization info of an object: how to authorize `GET /objects/{object_id}`, see [Authorization info](access-control.md#authorization-info) |
 | `OPTIONS /objects` | DRS | Get the authorization info of several objects (bulk), see [Authorization info](access-control.md#authorization-info) |
-| `GET /objects` | DRS-Filer | List the objects, one page at a time, see [Listing objects](#listing-objects) |
+| `GET /objects` | DRS-Filer | List the objects, one page at a time (admins only), see [Listing objects](#listing-objects) |
 | `POST /objects/register` | DRS-Filer | Register an object; DRS-Filer generates its identifier |
 | `PUT /objects/{object_id}` | DRS-Filer | Register an object with the given identifier, or replace the object of that identifier |
 | `DELETE /objects/{object_id}` | DRS-Filer | Delete an object |
 | `DELETE /objects/{object_id}/access/{access_id}` | DRS-Filer | Delete one of an object's access methods |
-| `POST /service-info` | DRS-Filer | Replace the service info until the next start, see [Service info](configuration.md#service-info) |
+| `GET /objects/{object_id}/permissions` | DRS-Filer | List the roles on an object, see [Roles on objects](access-control.md#roles-on-objects) |
+| `PUT /objects/{object_id}/permissions/users/{userId}` | DRS-Filer | Grant a user a role on an object |
+| `DELETE /objects/{object_id}/permissions/users/{userId}` | DRS-Filer | Revoke the roles of a user on an object |
+| `PUT /objects/{object_id}/permissions/groups/{group}` | DRS-Filer | Grant a group a role on an object, see [Roles of groups](access-control.md#roles-of-groups) |
+| `DELETE /objects/{object_id}/permissions/groups/{group}` | DRS-Filer | Revoke the roles of a group on an object |
+| `POST /service-info` | DRS-Filer | Replace the service info until the next start (admins only), see [Service info](configuration.md#service-info) |
 
 ## Listing objects
 
@@ -83,7 +92,8 @@ A page has its `objects`, served as `GET /objects/{object_id}` serves them,
 and a `nextPageToken`, unless it is the last page:
 
 ```bash
-curl "https://drs.example.org/ga4gh/drs/v1/objects?pageSize=2"
+curl "https://drs.example.org/ga4gh/drs/v1/objects?pageSize=2" \
+  -H "Authorization: Bearer <token>"
 ```
 
 ```json
@@ -92,12 +102,13 @@ curl "https://drs.example.org/ga4gh/drs/v1/objects?pageSize=2"
     {"id": "b2c3d4", "...": "..."},
     {"id": "a1b2c3", "...": "..."}
   ],
-  "nextPageToken": "<token>"
+  "nextPageToken": "<page-token>"
 }
 ```
 
 ```bash
-curl "https://drs.example.org/ga4gh/drs/v1/objects?pageSize=2&pageToken=<token>"
+curl "https://drs.example.org/ga4gh/drs/v1/objects?pageSize=2&pageToken=<page-token>" \
+  -H "Authorization: Bearer <token>"
 ```
 
 Tokens are opaque: pass them on as they are, don't build or change them.
@@ -113,10 +124,9 @@ instances and of MongoDB, which times the objects that `PUT` creates,
 differ) may still show up on a later page. Replacing an object (`PUT
 /objects/{object_id}`) keeps its place in the list. Objects that weren't
 stored by DRS-Filer and lack its kind of database identifier aren't listed
-(see [Upgrading](upgrading.md#pages-of-the-object-list)). While reads need login
-(see [Requiring login for
-reads](access-control.md#requiring-login-for-reads)), the list does too,
-and the token is no substitute for it.
+(see [Upgrading](upgrading.md#pages-of-the-object-list)). The list needs an
+access token of an admin (see [Admins](access-control.md#admins)), and the
+page token is no substitute for it.
 
 ## Registering objects
 
@@ -132,8 +142,10 @@ first); DRS-Filer serves these three as registered. The DRS
 specification requires at least one access method (`access_methods`) for
 single blobs (objects without `contents`); register blobs with one, as
 DRS-Filer doesn't check this yet and can't serve access URLs of objects
-without access methods. Both need an admin's access token, and return the
-identifier of the object, e.g.:
+without access methods. Both need an access token: any authenticated user
+can register an object and becomes its owner; replacing one is for its
+owners and admins (see [Roles on objects](access-control.md#roles-on-objects)).
+Both return the identifier of the object, for example:
 
 ```bash
 curl -X POST "http://localhost:8080/ga4gh/drs/v1/objects/register" \
