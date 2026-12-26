@@ -111,9 +111,17 @@ def own_object(object_id: str, stored_id: Any) -> None:
         return
     path = object_path(object_id)
     remove_resource(path)
-    add_owner(path)
+    # The owner is the subject the request is attributed to: the user, or a
+    # service client of `security.auth.service_clients` (or the user it acts
+    # for)
+    owner = add_owner(path)
     if not get_collection("objects").count_documents({"_id": stored_id}, limit=1):
-        remove_resource_role(subject=subject, role="owner", resource=path)
+        remove_resource_role(
+            subject=owner.subject,
+            role=owner.role,
+            resource=path,
+            subject_type=owner.subject_type,
+        )
 
 
 def remove_roles(object_id: str) -> None:

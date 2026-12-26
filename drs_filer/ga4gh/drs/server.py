@@ -427,7 +427,13 @@ def _check_put(object_id: str, exists: bool) -> bool:
         exists: Whether the object is stored.
 
     Returns:
-        Whether the user may replace the object (if stored meanwhile).
+        Whether an object stored by another request after the lookup
+        (`exists` false) may be replaced (`allow_replace`): true without
+        authentication, where anybody may replace any object, and for stored
+        objects (where it doesn't matter, as these are replaced by their
+        database identifier); false for new objects, so that an object
+        registered meanwhile by another user gets `403` instead of being
+        replaced.
 
     Raises:
         Forbidden: The user may not replace the stored object, or may not

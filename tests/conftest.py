@@ -77,6 +77,7 @@ GROUPS = {
     EDITOR: ["drs-editors"],
     READER: ["drs-readers"],
 }
+# 3072 bits, the minimum of semgrep's insufficient-rsa-key-size rule
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=3072)
 # FOCA's environment variables for the MongoDB connection
 MONGO_VARIABLES = (

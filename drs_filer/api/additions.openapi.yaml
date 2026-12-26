@@ -594,9 +594,9 @@ components:
             $ref: "#/components/schemas/Problem"
     404NotFoundRole:
       description: >-
-        The object wasn't found (also for objects without owners, unless the
-        requester is an admin); for revocations, also if the subject has no
-        role on it.
+        The object wasn't found; for revocations, also if the subject has no
+        role on it. Only admins get it for objects that don't exist; other
+        users get `403`.
       content:
         application/problem+json:
           schema:
@@ -850,15 +850,19 @@ components:
       additionalProperties: false
       properties:
         subject_type:
-          description: Type of the subject.
+          description: >-
+            Type of the subject: a user, a group, or a service client (the
+            owner of objects that a client of `security.auth.service_clients`
+            registered).
           type: string
           enum:
             - user
             - group
+            - client
         subject:
           description: >-
-            Identifier of the user, or the group (a value of the group
-            claim).
+            Identifier of the user, the group (a value of the group claim) or
+            the service client (its client ID).
           type: string
         role:
           $ref: "#/components/schemas/Role"

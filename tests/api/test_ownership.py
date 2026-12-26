@@ -12,10 +12,12 @@ do everything, and alone list the objects and post the service info (see
 from datetime import UTC, datetime, timedelta
 from itertools import count
 from pathlib import Path
+import time
 from typing import Any
 from urllib.parse import quote
 
 from flask.testing import FlaskClient
+import jwt
 from pymongo import MongoClient
 from pymongo.collection import Collection
 import pytest
@@ -34,9 +36,11 @@ from tests.api.test_auth import NOAUTH_OVERLAY, _docs_example
 from tests.conftest import (
     ADMIN,
     ADMIN_GROUP,
+    AUDIENCE,
     COLLEAGUE,
     EDITOR,
     ISSUER,
+    KEY,
     USER,
     USERS_GROUP,
     make_headers,
@@ -399,6 +403,27 @@ def test_put_object_unusable_id(
     assert objects.count_documents({}) == 0
 
 
+def test_stored_unusable_id_for_admins(
+    client: FlaskClient, objects: Collection[dict[str, Any]]
+) -> None:
+    """Stored objects with unusable identifiers stay changeable by admins.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+    """
+    objects.insert_one({**drs_object(), "id": "a,b"})
+    url = f"{OBJECTS}/a,b"
+    response = client.put(url, json=drs_object(3), headers=make_headers(USER))
+    assert response.status_code == 403, body(response)
+    response = client.put(url, json=drs_object(3), headers=make_headers(ADMIN))
+    assert response.status_code == 200, body(response)
+    assert client.get(url).status_code == 200
+    response = client.delete(url, headers=make_headers(ADMIN))
+    assert response.status_code == 200, body(response)
+    assert objects.count_documents({}) == 0
+
+
 def test_put_object_registered_meanwhile(
     client: FlaskClient,
     objects: Collection[dict[str, Any]],
@@ -448,11 +473,11 @@ def test_object_deleted_while_owned(
     """
     add_owner = permissions.add_owner
 
-    def delete_first(path: str) -> None:
+    def delete_first(path: str) -> Any:
         objects.delete_one({"id": "newobject"})
         if again:
             objects.insert_one({**drs_object(), "id": "newobject", "name": "other"})
-        add_owner(path)
+        return add_owner(path)
 
     monkeypatch.setattr(permissions, "add_owner", delete_first)
     response = client.put(
@@ -989,3 +1014,48 @@ def test_without_authentication_registered_meanwhile(
     assert stored is not None
     assert stored["name"] == drs_object()["name"]
     assert objects.count_documents({"id": "newobject"}) == 1
+
+
+def test_service_client_owns(
+    mongo_client: MongoClient[dict[str, Any]], overlay: Path
+) -> None:
+    """Objects registered by a service client are owned by the client.
+
+    As FOCA's `add_owner()` attributes them; the roles list them with the
+    subject type `client`.
+
+    Args:
+        mongo_client: MongoDB client.
+        overlay: Config overlay.
+    """
+    overlay.write_text(
+        yaml.safe_dump(
+            {"security": {"auth": {"service_clients": [{"client_id": "svc"}]}}}
+        )
+    )
+    client = create_app().app.test_client()
+    now = int(time.time())
+    claims = {
+        "aud": AUDIENCE,
+        "sub": "svc",
+        "client_id": "svc",
+        "iss": ISSUER,
+        "iat": now,
+        "exp": now + 300,
+    }
+    token = jwt.encode(
+        claims, KEY, algorithm="RS256", headers={"kid": "rsa1", "typ": "at+jwt"}
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    response = client.post(f"{OBJECTS}/register", json=drs_object(), headers=headers)
+    assert response.status_code == 200, body(response)
+    object_id = body(response)
+    response = client.get(
+        f"{OBJECTS}/{object_id}/permissions", headers=make_headers(ADMIN)
+    )
+    assert response.status_code == 200, body(response)
+    assert body(response) == [
+        {"subject_type": "client", "subject": "svc", "role": "owner"}
+    ]
+    response = client.delete(f"{OBJECTS}/{object_id}", headers=headers)
+    assert response.status_code == 200, body(response)
