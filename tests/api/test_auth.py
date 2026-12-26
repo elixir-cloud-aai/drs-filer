@@ -470,7 +470,8 @@ def test_users_in_permissions_api(
     )
     assert response.status_code == status, body(response)
     if status == 400:
-        assert "unknown-user" in response.text
+        errors = [(e["pointer"], e["code"]) for e in body(response)["errors"]]
+        assert errors == [("#/rule/v0", "unknown-user")]
     # The role applies if it was granted
     response = client.post(
         f"{API}/objects/register", json=drs_object(), headers=make_headers(USER)
