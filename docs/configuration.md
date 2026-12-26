@@ -1,7 +1,7 @@
 # Configuration
 
 DRS-Filer is configured with a [FOCA](https://foca.readthedocs.io/)
-configuration (FOCA 0.23; see [FOCA's configuration
+configuration (FOCA 0.25; see [FOCA's configuration
 reference](https://foca.readthedocs.io/en/latest/configuration/)):
 [`drs_filer/config.yaml`](https://github.com/elixir-cloud-aai/drs-filer/blob/dev/drs_filer/config.yaml),
 which is installed with the package and part of the image. The comments in
@@ -136,9 +136,11 @@ yet, #95); these identifiers name users in rules of
 `security.access_control.policies` (`user:<namespace>|<sub>`, e.g., `[g,
 "user:https://login.example.org/oidc/|alice", admin]`) and in roles granted
 via FOCA's permissions API (`/admin/access-control/`). Bare users
-(`user:alice`) in `policies` make the app refuse to start (with the app's
-access control model; a custom model only gets a warning); granted via the
-permissions API, they apply to nobody. An issuer may get a shorter
+(`user:alice`) apply to nobody: in `policies`, they make the app refuse to
+start, and the permissions API refuses them (`400` with the code
+`unknown-user`). Both hold for the app's access control model; with a custom
+model, the app only warns on startup, and the permissions API stores such
+rules. An issuer may get a shorter
 `namespace` (e.g., `ls`; it must not change later, and must differ from
 those of the other trusted issuers, or the app refuses to start):
 
