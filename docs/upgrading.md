@@ -11,7 +11,8 @@ repository's default branch, newest first.
 DRS-Filer is upgraded from FOCA 0.23 to FOCA 0.25 (#152), on the FOCA image
 `elixircloud/foca:0.25.0-py3.12` (Python 3.12, as before), which has the
 Debian security updates of glibc (CVE-2026-136270), OpenSSL
-(CVE-2026-107494, CVE-2026-124709) and shadow-utils (CVE-2026-150246). See
+(CVE-2026-107494, CVE-2026-124709) and shadow-utils (CVE-2026-150246). The
+locked wcmatch is updated to 13.0.2 (CVE-2026-141598), as in that image. See
 FOCA's release notes ([0.24.0](https://github.com/elixir-cloud-aai/foca/releases/tag/v0.24.0),
 [0.25.0](https://github.com/elixir-cloud-aai/foca/releases/tag/v0.25.0)) and
 its [migration guide for
@@ -22,7 +23,8 @@ changes. Check clients of FOCA's permissions API:
 - **Users of no trusted issuer are refused:** creating or updating a rule
   that names a user without the namespace of a trusted issuer (for example,
   `user:alice`) gets `400 Bad Request` with the code `unknown-user`. Before,
-  such a rule was stored, but applied to nobody. Name users as
+  such a rule was stored, but applied to nobody. This holds for the app's
+  access control model; rules of custom models aren't checked. Name users as
   `user:<namespace>|<sub>` (see [User
   identifiers](configuration.md#user-identifiers)). Issuers with `namespace:
   ""` keep their users bare, and nothing changes for them. Stored rules of
