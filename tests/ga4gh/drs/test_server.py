@@ -18,6 +18,7 @@ from drs_filer.errors.exceptions import (
     ObjectNotFound,
     URLNotFound,
 )
+from drs_filer.ga4gh.drs import server
 from drs_filer.ga4gh.drs.endpoints.service_info import CURRENT_ID
 from drs_filer.ga4gh.drs.server import (
     DeleteAccessMethod,
@@ -248,8 +249,13 @@ def test_GetAccessURL_Duplicate_Access_Id() -> None:
         GetAccessURL.__wrapped__("a003", "3")
 
 
-def test_DeleteObject() -> None:
-    """DeleteObject should return the id of the deleted object."""
+def test_DeleteObject(monkeypatch: pytest.MonkeyPatch) -> None:
+    """DeleteObject should return the id of the deleted object.
+
+    Roles on objects need an app with an API and access control, as in the
+    app tests (`tests/api/test_ownership.py`), so they aren't revoked here.
+    """
+    monkeypatch.setattr(server, "remove_roles", lambda object_id: None)
     app = Flask(__name__)
     app.config.foca = Config(db=MongoConfig(**MONGO_CONFIG), custom=CUSTOM_CONFIG)
     app.config.foca.db.dbs["drsStore"].collections[
@@ -474,8 +480,13 @@ def test_RegisterObject() -> None:
         assert isinstance(res, str)
 
 
-def test_PutObject() -> None:
-    """Test for creating a new object with a user-supplied identigier."""
+def test_PutObject(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test for creating a new object with a user-supplied identifier.
+
+    Identifiers are checked against the resource paths of an app with an
+    API, as in the app tests (`tests/api/test_ownership.py`), so not here.
+    """
+    monkeypatch.setattr(server, "is_usable_id", lambda object_id: True)
     app = Flask(__name__)
     app.config.foca = Config(db=MongoConfig(**MONGO_CONFIG), custom=CUSTOM_CONFIG)
     app.config.foca.db.dbs["drsStore"].collections[

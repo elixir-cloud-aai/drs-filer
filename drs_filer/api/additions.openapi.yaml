@@ -29,10 +29,11 @@ info:
 # bearer authentication on all operations; this replaces that with no
 # requirements, as DRS-Filer validates no basic credentials (Connexion would
 # warn of them on startup). The write operations below (registering,
-# replacing and deleting objects and access methods, posting the service
-# info) require a bearer token (`BearerAuth`, validated by FOCA, see
-# `add_security_fields` in `config.yaml`); who may call them is decided by
-# the access control of `config.yaml` (see `docs/access-control.md`)
+# replacing and deleting objects and access methods, managing the roles on
+# objects, posting the service info) and the object list require a bearer
+# token (`BearerAuth`, validated by FOCA, see `add_security_fields` in
+# `config.yaml`); who may call them is decided by the access control of
+# `config.yaml` and the roles on objects (see `docs/access-control.md`)
 security: []
 paths:
   /service-info:
@@ -87,8 +88,13 @@ paths:
         page; the next page is that of `nextPageToken`. No object is skipped
         or listed twice while paging; objects registered meanwhile come
         first, so they are usually not on later pages (they can be, if
-        registered in the same second as the last object of a page).
+        registered in the same second as the last object of a page). Only
+        for admins.
       operationId: ListDrsObjects
+      # Admins only: no policy rule allows the list to other users (see
+      # "Admins" in `docs/access-control.md`)
+      security:
+        - BearerAuth: []
       tags:
         - DRS-Filer
       parameters:
@@ -122,6 +128,10 @@ paths:
                 $ref: "#/components/schemas/DrsObjectPage"
         "400":
           $ref: "#/components/responses/400BadRequest"
+        "401":
+          $ref: "#/components/responses/401Unauthorized"
+        "403":
+          $ref: "#/components/responses/403Forbidden"
         "500":
           $ref: "#/components/responses/500InternalServerError"
     # Bulk reads with passports in the body (`GetBulkObjects`): not
@@ -140,7 +150,8 @@ paths:
       summary: Register an object
       description: >-
         Register the metadata of a data object, with an identifier that
-        DRS-Filer generates.
+        DRS-Filer generates. Any authenticated user may register objects,
+        and becomes their owner.
       operationId: RegisterObject
       security:
         - BearerAuth: []
@@ -181,8 +192,17 @@ paths:
       summary: Register or replace an object
       description: >-
         Register an object with the given identifier, or replace the object
-        of that identifier.
+        of that identifier. Users who may register objects (any
+        authenticated user, by default) may register an object with the
+        identifier of no object, and become its owner; only owners of the
+        object and admins may replace it. Identifiers of new objects must
+        not contain commas or line breaks.
       operationId: PutObject
+      # Not enforced by FOCA, as the policies of the paths of objects are
+      # for their owners: the controller checks them for stored objects, and
+      # the policies of `POST /objects/register` for new ones
+      # (`drs_filer.ga4gh.drs.server._check_put()`)
+      x-foca-access-control: false
       security:
         - BearerAuth: []
       tags:
@@ -208,12 +228,17 @@ paths:
           $ref: "#/components/responses/401Unauthorized"
         "403":
           $ref: "#/components/responses/403Forbidden"
+        "409":
+          $ref: "#/components/responses/409Conflict"
         "413":
           $ref: "#/components/responses/413RequestTooLarge"
         "500":
           $ref: "#/components/responses/500InternalServerError"
     delete:
       summary: Delete an object
+      description: >-
+        Delete an object, and revoke all roles granted on it. Only for
+        owners of the object and admins.
       operationId: DeleteObject
       security:
         - BearerAuth: []
@@ -252,7 +277,8 @@ paths:
         Delete an `AccessMethod` of a `DrsObject`. All access methods with
         the given identifier are deleted, but only if the object keeps at
         least one access method with another identifier (also under
-        concurrent deletions).
+        concurrent deletions). Only for owners and maintainers of the
+        object, and admins.
       operationId: DeleteAccessMethod
       security:
         - BearerAuth: []
@@ -286,6 +312,207 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "500":
           $ref: "#/components/responses/500InternalServerError"
+  # Roles on objects, with FOCA's role controllers
+  # (`drs_filer.ga4gh.drs.permissions`); who may call them is decided by
+  # the policies of `config.yaml`, which FOCA enforces
+  /objects/{object_id}/permissions:
+    get:
+      summary: List the roles on an object
+      description: >-
+        List the roles granted on an object, to users and to groups. Only
+        for owners of the object and admins.
+      operationId: GetObjectPermissions
+      x-openapi-router-controller: drs_filer.ga4gh.drs.permissions
+      security:
+        - BearerAuth: []
+      tags:
+        - DRS-Filer
+      parameters:
+        - $ref: "#/components/parameters/ObjectId"
+      responses:
+        "200":
+          description: Roles granted on the object.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ResourceRole"
+        "400":
+          $ref: "#/components/responses/400BadRequest"
+        "401":
+          $ref: "#/components/responses/401Unauthorized"
+        "403":
+          $ref: "#/components/responses/403Forbidden"
+        "404":
+          $ref: "#/components/responses/404NotFoundRole"
+        "500":
+          $ref: "#/components/responses/500InternalServerError"
+  /objects/{object_id}/permissions/users/{userId}:
+    put:
+      summary: Grant a user a role on an object
+      description: >-
+        Grant a user a role on an object, replacing any other role of the
+        user on the object: `owner` (replace and delete the object, delete
+        its access methods, manage its roles) or `maintainer` (delete its
+        access methods). Only for owners of the object and admins. The last
+        owner of an object (user or group) can't be downgraded (`409`).
+        Objects without owners (stored before objects had owners) get their
+        first owner from an admin.
+      operationId: PutObjectPermission
+      x-openapi-router-controller: drs_filer.ga4gh.drs.permissions
+      security:
+        - BearerAuth: []
+      tags:
+        - DRS-Filer
+      parameters:
+        - $ref: "#/components/parameters/ObjectId"
+        - $ref: "#/components/parameters/UserId"
+      requestBody:
+        description: Role to grant.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RoleRegister"
+      responses:
+        "200":
+          description: The role was granted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResourceRole"
+        "400":
+          $ref: "#/components/responses/400BadRequest"
+        "401":
+          $ref: "#/components/responses/401Unauthorized"
+        "403":
+          $ref: "#/components/responses/403Forbidden"
+        "404":
+          $ref: "#/components/responses/404NotFoundRole"
+        "409":
+          $ref: "#/components/responses/409LastOwner"
+        "413":
+          $ref: "#/components/responses/413RequestTooLarge"
+        "500":
+          $ref: "#/components/responses/500InternalServerError"
+    delete:
+      summary: Revoke the roles of a user on an object
+      description: >-
+        Revoke the roles of a user on an object. Only for owners of the
+        object and admins. The last owner of an object (user or group) can't
+        be removed (`409`); delete the object instead.
+      operationId: DeleteObjectPermission
+      x-openapi-router-controller: drs_filer.ga4gh.drs.permissions
+      security:
+        - BearerAuth: []
+      tags:
+        - DRS-Filer
+      parameters:
+        - $ref: "#/components/parameters/ObjectId"
+        - $ref: "#/components/parameters/UserId"
+      responses:
+        "200":
+          description: The roles were revoked; the identifier of the user.
+          content:
+            application/json:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/400BadRequest"
+        "401":
+          $ref: "#/components/responses/401Unauthorized"
+        "403":
+          $ref: "#/components/responses/403Forbidden"
+        "404":
+          $ref: "#/components/responses/404NotFoundRole"
+        "409":
+          $ref: "#/components/responses/409LastOwner"
+        "500":
+          $ref: "#/components/responses/500InternalServerError"
+  /objects/{object_id}/permissions/groups/{group}:
+    put:
+      summary: Grant a group a role on an object
+      description: >-
+        Grant a group a role on an object, replacing any other role of the
+        group on the object (see `PUT
+        /objects/{object_id}/permissions/users/{userId}`). All members of
+        the group have the role. Only for owners of the object who are
+        members of the group (`403` otherwise), and admins, who can grant
+        roles to any group. The last owner of an object (user or group)
+        can't be downgraded (`409`).
+      operationId: PutObjectGroupPermission
+      x-openapi-router-controller: drs_filer.ga4gh.drs.permissions
+      security:
+        - BearerAuth: []
+      tags:
+        - DRS-Filer
+      parameters:
+        - $ref: "#/components/parameters/ObjectId"
+        - $ref: "#/components/parameters/Group"
+      requestBody:
+        description: Role to grant.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RoleRegister"
+      responses:
+        "200":
+          description: The role was granted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResourceRole"
+        "400":
+          $ref: "#/components/responses/400BadRequest"
+        "401":
+          $ref: "#/components/responses/401Unauthorized"
+        "403":
+          $ref: "#/components/responses/403Forbidden"
+        "404":
+          $ref: "#/components/responses/404NotFoundRole"
+        "409":
+          $ref: "#/components/responses/409LastOwner"
+        "413":
+          $ref: "#/components/responses/413RequestTooLarge"
+        "500":
+          $ref: "#/components/responses/500InternalServerError"
+    delete:
+      summary: Revoke the roles of a group on an object
+      description: >-
+        Revoke the roles of a group on an object. Only for owners of the
+        object (also if they are not members of the group) and admins. The
+        last owner of an object (user or group) can't be removed (`409`);
+        delete the object instead.
+      operationId: DeleteObjectGroupPermission
+      x-openapi-router-controller: drs_filer.ga4gh.drs.permissions
+      security:
+        - BearerAuth: []
+      tags:
+        - DRS-Filer
+      parameters:
+        - $ref: "#/components/parameters/ObjectId"
+        - $ref: "#/components/parameters/Group"
+      responses:
+        "200":
+          description: The roles were revoked; the group.
+          content:
+            application/json:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/400BadRequest"
+        "401":
+          $ref: "#/components/responses/401Unauthorized"
+        "403":
+          $ref: "#/components/responses/403Forbidden"
+        "404":
+          $ref: "#/components/responses/404NotFoundRole"
+        "409":
+          $ref: "#/components/responses/409LastOwner"
+        "500":
+          $ref: "#/components/responses/500InternalServerError"
   # Bulk reads of access URLs with passports in the body
   # (`GetBulkAccessURL`): not implemented, see `post` of `/objects`
   /objects/access:
@@ -295,6 +522,31 @@ paths:
         "501":
           $ref: "#/components/responses/501NotImplemented"
 components:
+  # Path parameters of the roles on objects
+  parameters:
+    UserId:
+      name: userId
+      in: path
+      required: true
+      description: >-
+        Identifier of the user, i.e., the `sub` claim of the user's tokens,
+        namespaced by issuer (`<namespace>|<sub>`; bare if the issuer has
+        `namespace: ""`), URL-encoded (may contain `/`, but not start with
+        it).
+      schema:
+        type: string
+        format: path
+    Group:
+      name: group
+      in: path
+      required: true
+      description: >-
+        Group, i.e., a value of the group claim of its members' tokens
+        (`security.access_control.claim_groups`, set by the deployment),
+        URL-encoded (may contain `/`, but not start with it).
+      schema:
+        type: string
+        format: path
   # Errors are FOCA's problem details (RFC 9457, sent as
   # `application/problem+json`) instead of the `Error` schema of the
   # specification (`msg`, `status_code`); the specification's
@@ -337,6 +589,31 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Problem"
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    404NotFoundRole:
+      description: >-
+        The object wasn't found (also for objects without owners, unless the
+        requester is an admin); for revocations, also if the subject has no
+        role on it.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    409Conflict:
+      description: >-
+        The object was deleted, or deleted and registered again, while it
+        was replaced.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    409LastOwner:
+      description: >-
+        The subject is the last owner of the object, who can't be removed or
+        downgraded.
+      content:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
@@ -544,6 +821,47 @@ components:
           enum:
             - "1.5.0"
           description: Version of the API or specification.
+    # Roles on objects (FOCA's role controllers)
+    Role:
+      description: >-
+        Role on an object: `owner` (replace and delete the object, delete
+        its access methods, manage its roles) or `maintainer` (delete its
+        access methods).
+      type: string
+      enum:
+        - owner
+        - maintainer
+    RoleRegister:
+      description: Role to grant on an object.
+      type: object
+      required:
+        - role
+      additionalProperties: false
+      properties:
+        role:
+          $ref: "#/components/schemas/Role"
+    ResourceRole:
+      description: Role of a user or group on an object.
+      type: object
+      required:
+        - subject_type
+        - subject
+        - role
+      additionalProperties: false
+      properties:
+        subject_type:
+          description: Type of the subject.
+          type: string
+          enum:
+            - user
+            - group
+        subject:
+          description: >-
+            Identifier of the user, or the group (a value of the group
+            claim).
+          type: string
+        role:
+          $ref: "#/components/schemas/Role"
     # A page of the object list (`GET /objects`), in the style of the other
     # lists of ELIXIR On-Cloud services (`pageSize`, `pageToken` and
     # `nextPageToken`, as GA4GH APIs name them)

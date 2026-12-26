@@ -54,7 +54,9 @@ def test_register_object_literal_id_charset() -> None:
 
     request_data = {"name": "mock_name"}
     with app.app_context():
-        assert isinstance(register_object(request_data), str)
+        registration = register_object(request_data)
+    assert set(registration.id) <= set("abcdef")
+    assert registration.created
 
 
 def test_register_object_invalid_config() -> None:

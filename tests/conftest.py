@@ -59,6 +59,10 @@ ADMIN_GROUP = "drs-admins"
 ADMIN = "admin@example.org"
 # A user who isn't an admin
 USER = "alice@example.org"
+# Another user who isn't an admin, in the same group as `USER`
+COLLEAGUE = "bob@example.org"
+# Group of `USER` and `COLLEAGUE`, not mapped to a role
+USERS_GROUP = "drs-users"
 # A user of the group that the example of `docs/access-control.md` maps to
 # the role `editor`
 EDITOR = "editor@example.org"
@@ -68,7 +72,8 @@ READER = "reader@example.org"
 # Group memberships of the users, as released in their tokens
 GROUPS = {
     ADMIN: [ADMIN_GROUP],
-    USER: ["drs-users"],
+    USER: [USERS_GROUP],
+    COLLEAGUE: [USERS_GROUP],
     EDITOR: ["drs-editors"],
     READER: ["drs-readers"],
 }
@@ -347,6 +352,21 @@ def make_token(
         # PyJWT omits `typ` if it is `None` (and sets `JWT` if it is missing)
         headers={"kid": "rsa1", "typ": typ},
     )
+
+
+def namespaced(user: str) -> str:
+    """Get the subject that the app stores and serves for a user.
+
+    Subjects are namespaced by their issuer (`<namespace>|<sub>`), also with
+    a single trusted issuer, as the test overlay has (FOCA 0.23).
+
+    Args:
+        user: Subject of the user's tokens (`sub` claim).
+
+    Returns:
+        The subject, namespaced by `ISSUER`.
+    """
+    return f"{ISSUER}|{user}"
 
 
 def make_headers(user: str = ADMIN, **kwargs: Any) -> dict[str, str]:
