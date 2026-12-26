@@ -2,7 +2,7 @@
 ## uv, to export the locked requirements (`uv.lock`) for the image build, and
 ## to install them; mounted into the steps that use it only, so that the
 ## image doesn't contain it. Pinned by digest
-FROM ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 ##### BASE IMAGE #####
 ## Pinned by digest, so that rebuilds use the same base image. The image of
