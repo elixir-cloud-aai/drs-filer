@@ -3,6 +3,31 @@
 Changes that need action when upgrading from earlier versions of the
 repository's default branch, newest first.
 
+## FOCA 0.25
+
+!!! warning "Breaking change"
+    The permissions API refuses users that no trusted issuer has.
+
+DRS-Filer is upgraded from FOCA 0.23 to FOCA 0.25 (#152), on the FOCA image
+`elixircloud/foca:0.25.0-py3.12` (Python 3.12, as before), which has the
+Debian security updates of glibc (CVE-2026-136270), OpenSSL
+(CVE-2026-107494, CVE-2026-124709) and shadow-utils (CVE-2026-150246). See
+FOCA's release notes ([0.24.0](https://github.com/elixir-cloud-aai/foca/releases/tag/v0.24.0),
+[0.25.0](https://github.com/elixir-cloud-aai/foca/releases/tag/v0.25.0)) and
+its [migration guide for
+0.24](https://foca.readthedocs.io/en/v0.25.0/migration-0.24/); 0.25 needs no
+migration. The stored objects, service info and config overlays need no
+changes. Check clients of FOCA's permissions API:
+
+- **Users of no trusted issuer are refused:** creating or updating a rule
+  that names a user without the namespace of a trusted issuer (for example,
+  `user:alice`) gets `400 Bad Request` with the code `unknown-user`. Before,
+  such a rule was stored, but applied to nobody. Name users as
+  `user:<namespace>|<sub>` (see [User
+  identifiers](configuration.md#user-identifiers)). Issuers with `namespace:
+  ""` keep their users bare, and nothing changes for them. Stored rules of
+  such users can still be deleted.
+
 ## FOCA 0.23
 
 !!! warning "Breaking change"
