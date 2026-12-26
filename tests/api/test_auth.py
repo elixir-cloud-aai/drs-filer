@@ -1,9 +1,10 @@
 """App tests of authentication and access control (`docs/access-control.md`).
 
 Writes (registering, replacing and deleting objects and access methods,
-posting the service info) need an access token of a trusted issuer, and,
-until objects have owners (#95), the role `admin`; reads stay public,
-except access URLs (`tests/api/test_login_for_reads.py`).
+posting the service info) and the object list need an access token of a
+trusted issuer; who may make them is decided by the roles on objects
+(`tests/api/test_ownership.py`). Reads stay public, except access URLs
+(`tests/api/test_login_for_reads.py`).
 """
 
 from collections.abc import Callable
@@ -35,6 +36,9 @@ WRITES = [
     ("delete", "/objects/{object_id}/access/{access_id}"),
     ("post", "/service-info"),
 ]
+# Write operations on objects of others (and the service info), which users
+# who aren't admins may not make: all but registering
+WRITES_OF_OTHERS = [write for write in WRITES if write[1] != "/objects/register"]
 # Operations with a request body, and the body
 BODIES = {
     "/objects/register": drs_object,
@@ -173,7 +177,7 @@ def test_write_too_large(
 @pytest.mark.parametrize(
     "token",
     [
-        pytest.param({"key": rsa.generate_private_key(65537, 2048)}, id="key"),
+        pytest.param({"key": rsa.generate_private_key(65537, 3072)}, id="key"),
         pytest.param({"expired": True}, id="expired"),
         pytest.param({"audience": "other-client"}, id="audience"),
         pytest.param({"issuer": "https://other.example.org/"}, id="issuer"),
@@ -213,7 +217,7 @@ def test_write_with_malformed_token(
     _assert_unauthorized(response, invalid=True)
 
 
-@pytest.mark.parametrize(("method", "path"), WRITES)
+@pytest.mark.parametrize(("method", "path"), WRITES_OF_OTHERS)
 def test_write_by_non_admin(
     anonymous_client: FlaskClient,
     objects: Collection[dict[str, Any]],
@@ -222,7 +226,12 @@ def test_write_by_non_admin(
     method: str,
     path: str,
 ) -> None:
-    """Writes with a valid token of a user who isn't an admin get `403`."""
+    """Writes of others' objects by a user who isn't an admin get `403`.
+
+    The object is an admin's, and posting the service info is for admins
+    only; any authenticated user may register objects
+    (`tests/api/test_ownership.py`).
+    """
     before = _snapshot(objects, service_info)
     response = _request(anonymous_client, method, path, ids, headers=make_headers(USER))
     assert response.status_code == 403, body(response)
@@ -283,7 +292,6 @@ def test_write_by_admin(
 @pytest.mark.parametrize(
     "path",
     [
-        "/objects",
         "/objects/{object_id}",
         "/service-info",
         "/openapi.json",
@@ -298,7 +306,8 @@ def test_reads_public(
     """Reads need no token, and ignore invalid ones.
 
     Except access URLs, which need a token by default
-    (`tests/api/test_login_for_reads.py`).
+    (`tests/api/test_login_for_reads.py`), and the object list, for admins
+    only (`tests/api/test_ownership.py`).
     """
     url = API + path.format(object_id=ids[0], access_id=ids[1])
     response = anonymous_client.get(url, headers=headers)
@@ -405,13 +414,9 @@ def test_users_in_rules(
         )
     )
     client = create_app().app.test_client()
-    response = client.post(
-        f"{API}/objects/register", json=drs_object(), headers=make_headers(USER)
-    )
+    response = client.get(f"{API}/objects", headers=make_headers(USER))
     assert response.status_code == 200, body(response)
-    response = client.post(
-        f"{API}/objects/register", json=drs_object(), headers=make_headers(EDITOR)
-    )
+    response = client.get(f"{API}/objects", headers=make_headers(EDITOR))
     assert response.status_code == 403, body(response)
 
 
@@ -452,7 +457,7 @@ def test_spec_security() -> None:
     """
     additions = yaml.safe_load(ADDITIONS_SPEC.read_text())
     assert additions["security"] == []
-    for method, path in WRITES:
+    for method, path in [*WRITES, ("get", "/objects")]:
         operation = additions["paths"][path][method]
         assert operation["security"] == [{"BearerAuth": []}], (method, path)
 
@@ -528,4 +533,5 @@ def test_dev_overlay_refuses_anonymous_writes(
     client = create_app().app.test_client()
     response = client.post(f"{API}/objects/register", json=drs_object())
     _assert_unauthorized(response)
-    assert client.get(f"{API}/objects").status_code == 200
+    _assert_unauthorized(client.get(f"{API}/objects"))
+    assert client.get(f"{API}/objects/unknown").status_code == 404

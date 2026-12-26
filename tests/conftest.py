@@ -59,6 +59,10 @@ ADMIN_GROUP = "drs-admins"
 ADMIN = "admin@example.org"
 # A user who isn't an admin
 USER = "alice@example.org"
+# Another user who isn't an admin, in the same group as `USER`
+COLLEAGUE = "bob@example.org"
+# Group of `USER` and `COLLEAGUE`, not mapped to a role
+USERS_GROUP = "drs-users"
 # A user of the group that the example of `docs/access-control.md` maps to
 # the role `editor`
 EDITOR = "editor@example.org"
@@ -68,11 +72,13 @@ READER = "reader@example.org"
 # Group memberships of the users, as released in their tokens
 GROUPS = {
     ADMIN: [ADMIN_GROUP],
-    USER: ["drs-users"],
+    USER: [USERS_GROUP],
+    COLLEAGUE: [USERS_GROUP],
     EDITOR: ["drs-editors"],
     READER: ["drs-readers"],
 }
-KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+# 3072 bits, the minimum of semgrep's insufficient-rsa-key-size rule
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=3072)
 # FOCA's environment variables for the MongoDB connection
 MONGO_VARIABLES = (
     "MONGO_HOST",
@@ -313,6 +319,7 @@ def make_token(
     issuer: str = ISSUER,
     audience: str = AUDIENCE,
     expired: bool = False,
+    claims: dict[str, Any] | None = None,
 ) -> str:
     """Get an access token for a user, signed by the identity provider.
 
@@ -327,26 +334,43 @@ def make_token(
         audience: Audience of the token (`aud` claim).
         expired: Whether the token expired (10 minutes ago); otherwise, it
             expires in 5 minutes.
+        claims: Further claims, for example `client_id` of service tokens.
 
     Returns:
         The token.
     """
     now = int(time.time())
-    claims: dict[str, Any] = {
+    payload: dict[str, Any] = {
         "aud": audience,
         "sub": user,
         "iss": issuer,
         "iat": now - 1200 if expired else now,
         "exp": now - 600 if expired else now + 300,
         GROUP_CLAIM: GROUPS.get(user, []),
+        **(claims or {}),
     }
     return jwt.encode(
-        claims,
+        payload,
         key,
         algorithm="RS256",
         # PyJWT omits `typ` if it is `None` (and sets `JWT` if it is missing)
         headers={"kid": "rsa1", "typ": typ},
     )
+
+
+def namespaced(user: str) -> str:
+    """Get the subject that the app stores and serves for a user.
+
+    Subjects are namespaced by their issuer (`<namespace>|<sub>`), also with
+    a single trusted issuer, as the test overlay has (FOCA 0.23).
+
+    Args:
+        user: Subject of the user's tokens (`sub` claim).
+
+    Returns:
+        The subject, namespaced by `ISSUER`.
+    """
+    return f"{ISSUER}|{user}"
 
 
 def make_headers(user: str = ADMIN, **kwargs: Any) -> dict[str, str]:

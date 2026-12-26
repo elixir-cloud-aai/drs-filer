@@ -392,12 +392,19 @@ jobs:
           EOF
           bash "${forward}"
       # The app started with the settings of the test values (token issuer,
-      # audience, admin group); reads are public, except access URLs; writes
-      # and access URLs without a token get `401`
+      # audience, admin group); reads are public, except the object list and
+      # access URLs; writes, the object list and access URLs without a token
+      # get `401`
       - name: Check authentication
         run: |
           curl --fail --silent --show-error --max-time 30 --output /dev/null \
-            "${API}/objects"
+            "${API}/service-info"
+          status="$(curl --silent --show-error --output /dev/null \
+            --write-out '%{http_code}' --max-time 30 "${API}/objects")"
+          if [[ "${status}" != "401" ]]; then
+            echo "::error::GET /objects: status ${status}, expected 401"
+            exit 1
+          fi
           status="$(curl --silent --show-error --output /dev/null \
             --write-out '%{http_code}' --max-time 30 -X POST \
             --header 'Content-Type: application/json' --data '{}' \
@@ -502,9 +509,10 @@ jobs:
       - name: Start app
         # Waits until the containers are healthy (see their health checks)
         run: docker compose up --detach --build --wait --wait-timeout 300
-      # Reads are public, except access URLs; writes and access URLs
-      # without a token get `401` (before their body is validated, so any
-      # body does; also for objects that don't exist)
+      # Reads are public, except the object list and access URLs; writes,
+      # the roles on objects, the object list and access URLs without a
+      # token get `401` (before their body is validated, so any body does;
+      # also for objects that don't exist)
       - name: Check authentication
         run: |
           check() {
@@ -521,7 +529,10 @@ jobs:
             fi
           }
           curl --fail --silent --show-error --max-time 30 --output /dev/null \
-            "${DRS_FILER_URL}/objects"
+            "${DRS_FILER_URL}/service-info"
+          check GET /objects 401
+          check GET /objects/smoke/permissions 401
+          check PUT /objects/smoke/permissions/users/smoke 401
           check POST /objects/register 401
           check PUT /objects/smoke 401
           check DELETE /objects/smoke 401

@@ -1,94 +1,190 @@
 """Controller for registering new DRS objects."""
 
+from datetime import UTC, datetime
 import logging
-from typing import Any
+from typing import Any, NamedTuple
 
+from foca.utils.logging import escape_log_value
 from foca.utils.misc import generate_id
 from pymongo.errors import DuplicateKeyError
 
-from drs_filer.errors.exceptions import InternalServerError
+from drs_filer.errors.exceptions import Conflict, Forbidden, InternalServerError
 from drs_filer.utils import get_collection, get_custom_config
 
 logger = logging.getLogger(__name__)
+
+# Internal fields of stored objects (not part of DRS, and not served, cf.
+# `drs_filer.ga4gh.drs.server._served()`): who registered the object (the
+# identifier of the user, or `None` without authentication), when, and when
+# it last changed (replaced, or an access method deleted). Objects stored
+# before objects had owners lack them
+CREATED_BY = "_createdBy"
+CREATED_AT = "_createdAt"
+UPDATED_AT = "_updatedAt"
+INTERNAL_FIELDS = (CREATED_BY, CREATED_AT, UPDATED_AT)
+
+
+class Registration(NamedTuple):
+    """Result of a registration.
+
+    Attributes:
+        id: Identifier of the object.
+        stored_id: MongoDB identifier (`_id`) of the stored object.
+        created: Whether the object was created (not replaced).
+    """
+
+    id: str
+    stored_id: Any
+    created: bool
+
+
+def now() -> datetime:
+    """Get the current time, for the timestamps of objects.
+
+    Returns:
+        Current time (UTC), to the millisecond, as MongoDB stores it.
+    """
+    time = datetime.now(UTC)
+    return time.replace(microsecond=time.microsecond // 1000 * 1000)
 
 
 def register_object(
     data: dict[str, Any],
     object_id: str | None = None,
+    created_by: str | None = None,
+    stored_id: Any = None,
+    allow_replace: bool = False,
     retries: int = 9,
-) -> str:
+) -> Registration:
     """Register data object.
 
     The object is stored without `self_uri`, which is computed when it is
-    served (cf. `drs_filer.ga4gh.drs.server.self_uri()`).
+    served (cf. `drs_filer.ga4gh.drs.server.self_uri()`). New objects store
+    who registered them and when; replaced objects keep these, and store
+    when they were replaced.
 
     Args:
         data: Request object of type `DrsObjectRegister`.
         object_id: DRS object identifier. Auto-generated if not provided.
+        created_by: Identifier of the user registering the object (`None`
+            without authentication).
+        stored_id: With `object_id`, the MongoDB identifier (`_id`) of the
+            stored object to replace, as checked by the caller; only that
+            object is replaced, not one registered again with the identifier
+            meanwhile. `None` to add a new object.
+        allow_replace: With `object_id` and without `stored_id`, whether an
+            object stored with the identifier meanwhile may be replaced
+            (e.g., without authentication); otherwise, the request is refused.
         retries: If `object_id` is not supplied, how many times should the
             generation of a random identifier and insertion into the database
             be retried in case of `DuplicateKeyError`s.
 
     Returns:
-        A unique identifier for the object.
-    """
-    # Set parameters
-    custom = get_custom_config()
-    db_collection = get_collection("objects")
-    id_config = custom.objects.id
+        The identifier of the object, the MongoDB identifier of the stored
+        object, and whether it was created.
 
-    # Set flags and parameters for POST/PUT routes
-    replace = object_id is not None
-    was_replaced = False
+    Raises:
+        Conflict: The stored object to replace was deleted, or deleted and
+            registered again, meanwhile.
+        Forbidden: An object was registered with the identifier meanwhile,
+            and may not be replaced (`allow_replace`).
+        InternalServerError: No unique identifier could be generated.
+    """
+    db_collection = get_collection("objects")
+    id_config = get_custom_config().objects.id
 
     # Add unique access identifiers for each access method
     if "access_methods" in data:
         data["access_methods"] = __add_access_ids(data=data["access_methods"])
 
-    # Try to generate unique ID and insert object into database
-    for i in range(retries + 1):
-        logger.debug("Trying to insert/update object: try %s", i)
+    timestamp = now()
+    internal = {CREATED_BY: created_by, CREATED_AT: timestamp, UPDATED_AT: timestamp}
 
-        # Set or generate object identifier
-        data["id"] = (
-            object_id
-            if object_id is not None
-            else generate_id(
-                charset=id_config.charset,
-                length=id_config.length,
-            )
-        )
-
-        # Replace or insert object, then return (PUT)
-        if replace:
-            result_object = db_collection.replace_one(
-                filter={"id": data["id"]},
-                replacement=data,
-                upsert=True,
-            )
-            if result_object.modified_count:
-                was_replaced = True
-            break
-
-        # Try to insert new object (POST); continue with next iteration if
-        # key exists
+    # Add or replace the object with the given identifier (PUT)
+    if object_id is not None:
+        data["id"] = object_id
+        if stored_id is not None:
+            _replace(data, stored_id, timestamp)
+            return Registration(object_id, stored_id, created=False)
         try:
-            db_collection.insert_one(data)
-            break
+            # A copy, as `insert_one()` adds `_id`
+            inserted = db_collection.insert_one({**data, **internal})
+        except DuplicateKeyError:
+            stored = db_collection.find_one({"id": object_id}, {"_id": True})
+            if not allow_replace or stored is None:
+                logger.info(
+                    "Object '%s' not registered: registered meanwhile.",
+                    escape_log_value(object_id),
+                )
+                raise Forbidden from None
+            _replace(data, stored["_id"], timestamp)
+            return Registration(object_id, stored["_id"], created=False)
+        logger.info("Added object with id '%s'.", escape_log_value(object_id))
+        return Registration(object_id, inserted.inserted_id, created=True)
+
+    # Try to generate a unique identifier and insert the object (POST)
+    for i in range(retries + 1):
+        logger.debug("Trying to insert object: try %s", i)
+        data["id"] = generate_id(charset=id_config.charset, length=id_config.length)
+        try:
+            inserted = db_collection.insert_one({**data, **internal})
         except DuplicateKeyError:
             continue
-
-    else:
-        logger.error(
-            "Could not generate unique identifier. Tried %s times.", retries + 1
-        )
-        raise InternalServerError
-
-    if was_replaced:
-        logger.info("Replaced object with id '%s'.", data["id"])
-    else:
         logger.info("Added object with id '%s'.", data["id"])
-    return data["id"]
+        return Registration(data["id"], inserted.inserted_id, created=True)
+
+    logger.error("Could not generate unique identifier. Tried %s times.", retries + 1)
+    raise InternalServerError
+
+
+def _kept_fields(stored_id: Any) -> dict[str, Any] | None:
+    """Get the internal fields that replacing an object keeps.
+
+    Args:
+        stored_id: MongoDB identifier (`_id`) of the stored object.
+
+    Returns:
+        Who registered the object and when, as far as stored; `None` if the
+        object was deleted.
+    """
+    stored = get_collection("objects").find_one(
+        {"_id": stored_id}, {CREATED_BY: True, CREATED_AT: True}
+    )
+    if stored is None:
+        return None
+    return {
+        field: stored[field] for field in (CREATED_BY, CREATED_AT) if field in stored
+    }
+
+
+def _replace(data: dict[str, Any], stored_id: Any, timestamp: datetime) -> None:
+    """Replace a stored object, keeping who registered it and when.
+
+    Args:
+        data: The object, with its identifier.
+        stored_id: MongoDB identifier (`_id`) of the stored object.
+        timestamp: Time of the replacement.
+
+    Raises:
+        Conflict: The stored object was deleted, or deleted and registered
+            again, meanwhile.
+    """
+    kept = _kept_fields(stored_id)
+    matched = kept is not None and bool(
+        get_collection("objects")
+        .replace_one(
+            filter={"_id": stored_id, "id": data["id"]},
+            replacement={**data, **kept, UPDATED_AT: timestamp},
+        )
+        .matched_count
+    )
+    if not matched:
+        logger.info(
+            "Object '%s' not replaced: deleted or registered again meanwhile.",
+            escape_log_value(data["id"]),
+        )
+        raise Conflict
+    logger.info("Replaced object with id '%s'.", escape_log_value(data["id"]))
 
 
 def __add_access_ids(

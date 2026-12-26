@@ -842,8 +842,11 @@ def test_notes(tmp_path: Path) -> None:
     notes = render_notes(tmp_path)
     assert f"https://{HOST}/ga4gh/drs/v1/service-info" in notes
     assert "The Ingress has no TLS" in notes
-    assert "writes (POST, PUT and DELETE) need an access token of" in notes
-    assert "except access URLs, which need an access token" in notes
+    flat = " ".join(notes.split())
+    assert "writes (POST, PUT and DELETE) need an access token of" in flat
+    assert "except access URLs, which need an access token" in flat
+    assert "the object list, which needs an admin's" in flat
+    assert "any user registers objects and owns them" in flat
     assert "WARNING" not in notes
 
 

@@ -4,8 +4,9 @@ Access URLs (`GET /objects/{object_id}/access/{access_id}`) need an access
 token by default (the patch `api/patches/login-for-access-urls.yaml`, which
 the base config applies), and objects are then served without them;
 deployments make them public by leaving the patch out, and require login
-for the other reads with `api/patches/login-for-reads.yaml`. Any
-authenticated user may read, by named rules that overlays can replace.
+for the reads of objects with `api/patches/login-for-reads.yaml`. Any
+authenticated user may read, by named rules that overlays can replace. The
+object list always needs a token, of an admin (`tests/api/test_ownership.py`).
 """
 
 from pathlib import Path
@@ -22,7 +23,7 @@ from drs_filer.app import create_app
 from drs_filer.ga4gh.drs import access_urls
 from drs_filer.ga4gh.drs.access_urls import CONFIG_KEY
 from tests.conftest import ADMIN, READER, USER, admin_client, make_headers
-from tests.mock_data import API, CONFIG_FILE, body, drs_object
+from tests.mock_data import ADDITIONS_SPEC, API, CONFIG_FILE, body, drs_object
 
 ROOT = Path(__file__).resolve().parents[2]
 PATCHES_DIR = ROOT / "drs_filer" / "api" / "patches"
@@ -30,7 +31,11 @@ ACCESS_URLS_PATCH = "api/patches/login-for-access-urls.yaml"
 READS_PATCH = "api/patches/login-for-reads.yaml"
 # Reads of the API, other than the service info: path templates, with
 # `{object_id}` and `{access_id}` of a registered object
-OBJECT_READS = ["/objects", "/objects/{object_id}"]
+OBJECT_READS = ["/objects/{object_id}"]
+# Reads that always need a token, without patches: the object list (of an
+# admin) and the roles on an object (of an owner or admin), see
+# `tests/api/test_ownership.py`
+PROTECTED_READS = {"/objects", "/objects/{object_id}/permissions"}
 ACCESS_URL = "/objects/{object_id}/access/{access_id}"
 # Always public: the service info, the specification and the Swagger UI
 PUBLIC = ["/service-info", "/openapi.json", "/ui/"]
@@ -120,7 +125,9 @@ def _access_methods(objects: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _served_objects(client: FlaskClient, ids: tuple[str, str]) -> list[Any]:
-    """Get the object of `ids` and the list of all objects, as a user.
+    """Get the object of `ids` as a user, and the list of all objects.
+
+    The list as an admin, the only users who may list the objects.
 
     Args:
         client: Test client.
@@ -129,9 +136,11 @@ def _served_objects(client: FlaskClient, ids: tuple[str, str]) -> list[Any]:
     Returns:
         The object, and the objects of the list.
     """
-    headers = make_headers(USER)
-    obj = body(client.get(_url("/objects/{object_id}", ids), headers=headers))
-    return [obj, *body(client.get(f"{API}/objects", headers=headers))["objects"]]
+    obj = body(
+        client.get(_url("/objects/{object_id}", ids), headers=make_headers(USER))
+    )
+    response = client.get(f"{API}/objects", headers=make_headers(ADMIN))
+    return [obj, *body(response)["objects"]]
 
 
 def test_access_urls_need_login_by_default(app: Any) -> None:
@@ -171,15 +180,18 @@ def test_objects_without_access_urls_by_default(app: Any) -> None:
     """
     client = app.app.test_client()
     ids = _register(client)
-    for headers in ({}, make_headers(USER), make_headers(ADMIN)):
-        obj = body(client.get(_url("/objects/{object_id}", ids), headers=headers))
-        objects = body(client.get(f"{API}/objects", headers=headers))["objects"]
-        methods = _access_methods([obj, *objects])
-        assert len(methods) == 4
-        for method in methods:
-            assert "access_url" not in method
-            assert method["access_id"]
-            assert method["type"] == "https"
+    url = _url("/objects/{object_id}", ids)
+    objects = [
+        body(client.get(url, headers=headers))
+        for headers in ({}, make_headers(USER), make_headers(ADMIN))
+    ]
+    listed = body(client.get(f"{API}/objects", headers=make_headers(ADMIN)))
+    methods = _access_methods([*objects, *listed["objects"]])
+    assert len(methods) == 8
+    for method in methods:
+        assert "access_url" not in method
+        assert method["access_id"]
+        assert method["type"] == "https"
     response = client.get(_url(ACCESS_URL, ids), headers=make_headers(USER))
     assert response.status_code == 200, body(response)
 
@@ -354,7 +366,12 @@ def test_patches_cover_reads() -> None:
     other = yaml.safe_load((PATCHES_DIR / "login-for-reads.yaml").read_text())
     assert set(access["paths"]) == {ACCESS_URL}
     assert not set(access["paths"]) & set(other["paths"])
-    assert set(access["paths"]) | set(other["paths"]) == reads - {"/service-info"}
+    patched = set(access["paths"]) | set(other["paths"])
+    assert patched == reads - {"/service-info"} - PROTECTED_READS
+    additions = yaml.safe_load(ADDITIONS_SPEC.read_text())
+    for path in PROTECTED_READS:
+        security = additions["paths"][path]["get"]["security"]
+        assert security == [{"BearerAuth": []}], path
     for content in (access, other):
         assert set(content) == {"paths"}
         for item in content["paths"].values():

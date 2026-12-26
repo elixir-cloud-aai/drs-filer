@@ -8,14 +8,23 @@ from urllib.parse import quote
 from bson import ObjectId
 from flask import request
 from foca.errors import FieldError, InvalidFieldsProblem
-from foca.utils.logging import log_traffic
+from foca.security.access_control import (
+    get_current_claims,
+    get_current_subject,
+    is_permitted,
+    is_permitted_for,
+)
+from foca.utils.logging import escape_log_value, log_traffic
+from foca.utils.urls import get_resource_path
 
 from drs_filer.errors.exceptions import (
     AccessMethodNotDeleted,
     AccessMethodNotFound,
+    Forbidden,
     InternalServerError,
     ObjectNotFound,
     PassportOperationNotImplemented,
+    UnusableObjectId,
     URLNotFound,
 )
 from drs_filer.ga4gh.drs.access_urls import served_object
@@ -25,6 +34,10 @@ from drs_filer.ga4gh.drs.authorizations import (
     with_access_method_authorizations,
 )
 from drs_filer.ga4gh.drs.endpoints.register_objects import (
+    INTERNAL_FIELDS,
+    UPDATED_AT,
+    Registration,
+    now,
     register_object,
 )
 from drs_filer.ga4gh.drs.endpoints.service_info import (
@@ -32,6 +45,7 @@ from drs_filer.ga4gh.drs.endpoints.service_info import (
     drs_service_fields,
     invalidates_object_stats,
 )
+from drs_filer.ga4gh.drs.permissions import is_usable_id, own_object, remove_roles
 from drs_filer.utils import get_collection, get_custom_config
 
 logger = logging.getLogger(__name__)
@@ -81,9 +95,10 @@ def self_uri(object_id: str) -> str:
 def _served(obj: dict[str, Any]) -> dict[str, Any]:
     """Get a stored object as it is served.
 
-    Without the database's `_id`, and with the `self_uri` of the configured
-    host (`self_uri()`), which isn't stored, and replaces the one that
-    earlier versions stored (an HTTP URL, of the host of their config).
+    Without the database's `_id` and the internal fields (who registered the
+    object and when, cf. `INTERNAL_FIELDS`), and with the `self_uri` of the
+    configured host (`self_uri()`), which isn't stored, and replaces the one
+    that earlier versions stored (an HTTP URL, of the host of their config).
 
     Args:
         obj: Stored object.
@@ -91,7 +106,8 @@ def _served(obj: dict[str, Any]) -> dict[str, Any]:
     Returns:
         The object, as served.
     """
-    served = {key: value for key, value in obj.items() if key != "_id"}
+    hidden = {"_id", *INTERNAL_FIELDS}
+    served = {key: value for key, value in obj.items() if key not in hidden}
     served["self_uri"] = self_uri(served["id"])
     return served
 
@@ -275,21 +291,34 @@ def PostServiceInfo() -> tuple[None, int, dict[str, Any]]:
 @log_traffic
 @invalidates_object_stats
 def DeleteObject(object_id: str) -> str:
-    """Delete DRS object.
+    """Delete DRS object, with the roles granted on it.
+
+    The roles are revoked before the object is deleted, so that nobody can
+    act on it meanwhile, and again afterwards, as roles may have been granted
+    meanwhile. If deleting fails, the object is left without roles: admins
+    can still delete it, or grant it an owner.
 
     Args:
         object_id: Identifier of DRS object to be deleted.
 
     Returns:
         `object_id` of deleted object.
+
+    Raises:
+        drs_filer.errors.exceptions.ObjectNotFound: No object has the
+            identifier (also if it was deleted meanwhile).
     """
     db_collection = get_collection("objects")
-    obj = db_collection.find_one({"id": object_id})
-    if not obj:
+    stored = db_collection.find_one({"id": object_id}, {"_id": True})
+    if stored is None:
         raise ObjectNotFound
-    else:
-        db_collection.delete_one({"id": object_id})
-        return object_id
+    remove_roles(object_id)
+    # Only the object checked, not one registered again with the identifier
+    deleted = db_collection.delete_one({"_id": stored["_id"]})
+    remove_roles(object_id)
+    if not deleted.deleted_count:
+        raise ObjectNotFound
+    return object_id
 
 
 @log_traffic
@@ -330,6 +359,7 @@ def DeleteAccessMethod(object_id: str, access_id: str) -> str:
             "$pull": {
                 "access_methods": {"access_id": access_id},
             },
+            "$set": {UPDATED_AT: now()},
         },
     )
     if del_access_methods.modified_count:
@@ -356,15 +386,91 @@ def DeleteAccessMethod(object_id: str, access_id: str) -> str:
     raise InternalServerError
 
 
+def _owned(registration: Registration) -> str:
+    """Make the user registering a new object its owner.
+
+    If the owner role can't be granted, the new object is deleted again.
+
+    Args:
+        registration: Result of the registration.
+
+    Returns:
+        Identifier of the object.
+    """
+    if registration.created:
+        try:
+            own_object(registration.id, registration.stored_id)
+        except Exception:
+            # Only the object added here, not one registered again meanwhile
+            get_collection("objects").delete_one({"_id": registration.stored_id})
+            remove_roles(registration.id)
+            raise
+    return registration.id
+
+
+def _check_put(object_id: str, exists: bool) -> bool:
+    """Check whether the current user may add or replace an object (`PUT`).
+
+    `PUT /objects/{object_id}` adds objects with the identifier of no object,
+    or replaces the stored one, and doesn't enforce policies itself
+    (`x-foca-access-control: false`), as the policies of the paths of objects
+    are for their owners: stored objects may be replaced by users whom the
+    policies allow the request (e.g., owners of the object, and admins); new
+    objects may be added only by users whom the policies allow to register
+    objects (`POST /objects/register`, e.g., any authenticated user), also
+    if a rule for the path of the object would allow the request (e.g., a
+    role left on the identifier). Without authentication (`disable_auth`),
+    the request is allowed.
+
+    Args:
+        object_id: Identifier of the object.
+        exists: Whether the object is stored.
+
+    Returns:
+        Whether an object stored by another request after the lookup
+        (`exists` false) may be replaced (`allow_replace`): true without
+        authentication, where anybody may replace any object, and for stored
+        objects (where it doesn't matter, as these are replaced by their
+        database identifier); false for new objects, so that an object
+        registered meanwhile by another user gets `403` instead of being
+        replaced.
+
+    Raises:
+        Forbidden: The user may not replace the stored object, or may not
+            add a new one.
+    """
+    # Only requests without authentication have no token
+    if not get_current_claims():
+        return True
+    if exists:
+        if is_permitted():
+            return True
+    elif is_permitted_for(get_resource_path("objects", "register"), "POST"):
+        return False
+    logger.info(
+        "Object '%s' not %s: '%s' may not %s it.",
+        escape_log_value(object_id),
+        "replaced" if exists else "added",
+        escape_log_value(get_current_subject()),
+        "replace" if exists else "add",
+    )
+    raise Forbidden
+
+
 @log_traffic
 @invalidates_object_stats
 def RegisterObject() -> str:
     """Register new DRS object.
 
+    The user registering the object becomes its owner.
+
     Returns:
         Identifier of the registered object, generated by the app.
     """
-    return register_object(data=_request_body())
+    registration = register_object(
+        data=_request_body(), created_by=get_current_subject()
+    )
+    return _owned(registration)
 
 
 # Operations of the DRS specification that DRS-Filer doesn't implement.
@@ -460,14 +566,41 @@ def OptionsBulkObject() -> dict[str, Any]:
 def PutObject(object_id: str) -> str:
     """Add/replace DRS object with a user-supplied ID.
 
+    Users who may register objects (`POST /objects/register`; by default,
+    any authenticated user) may add an object with the identifier of no
+    object, and become its owner; only those that the policies allow
+    (owners of the object and admins, by default) may replace it (cf.
+    `_check_put()`).
+
     Args:
         object_id: Identifier of DRS object to be created/updated.
 
     Returns:
         Identifier of created/updated DRS object.
 
+    Raises:
+        drs_filer.errors.exceptions.UnusableObjectId: The identifier of a new
+            object can't be stored in roles (e.g., with commas).
+        drs_filer.errors.exceptions.Conflict: The object checked was deleted,
+            or deleted and registered again, meanwhile.
+        drs_filer.errors.exceptions.Forbidden: The user may not replace the
+            object, or may not add it, or it was registered meanwhile.
     """
-    return register_object(
+    stored = get_collection("objects").find_one({"id": object_id}, {"_id": True})
+    exists = stored is not None
+    allow_replace = _check_put(object_id, exists)
+    if not exists and not is_usable_id(object_id):
+        logger.info(
+            "Object '%s' not added: unusable identifier.", escape_log_value(object_id)
+        )
+        raise UnusableObjectId
+    # Only the object checked may be replaced, not one registered again with
+    # the identifier meanwhile
+    registration = register_object(
         data=_request_body(),
         object_id=object_id,
+        created_by=get_current_subject(),
+        stored_id=stored["_id"] if stored is not None else None,
+        allow_replace=allow_replace,
     )
+    return _owned(registration)

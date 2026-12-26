@@ -72,6 +72,16 @@ class PassportOperationNotImplemented(OperationNotImplemented):
     pass
 
 
+class UnusableObjectId(BadRequest):
+    """Raised for new objects whose identifier can't be stored in roles.
+
+    E.g., identifiers with commas or line breaks (cf.
+    `drs_filer.ga4gh.drs.permissions.is_usable_id()`).
+    """
+
+    pass
+
+
 class BulkObjectIdsMissing(BadRequest):
     """Raised for bulk requests without identifiers (`bulk_object_ids`)."""
 
@@ -143,6 +153,13 @@ exceptions = {
         "detail": "The requested access method wasn't found.",
         "status": 404,
     },
+    # E.g., FOCA's `LastOwner` (the last owner of an object can't be removed
+    # or downgraded), or an object changed while it was replaced
+    Conflict: {
+        "title": "Conflict",
+        "detail": "The request conflicts with the current state of the resource.",
+        "status": 409,
+    },
     AccessMethodNotDeleted: {
         "title": "Conflict",
         "detail": "Refusing to delete the last remaining access method.",
@@ -180,6 +197,15 @@ exceptions = {
             f"{DOCS_API_URL}#passport-post-endpoints"
         ),
         "status": 501,
+    },
+    UnusableObjectId: {
+        "title": "Bad request",
+        "detail": (
+            "The identifier can't be used for objects: it must not contain "
+            "commas or line breaks, be `*`, `.` or `..`, start with `:`, or "
+            "be too long."
+        ),
+        "status": 400,
     },
     BulkObjectIdsMissing: {
         "title": "Bad request",

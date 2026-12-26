@@ -54,8 +54,10 @@ curl -X GET "http://localhost:8080/ga4gh/drs/v1/service-info" -H "accept: applic
 ```
 
 Reads are public, except access URLs, which need an access token of a
-trusted identity provider by default; registering, changing and deleting
-objects needs an access token of an admin. The Compose setup trusts
+trusted identity provider by default, and the object list, which needs an
+admin's; any user of the identity provider can register objects and
+becomes their owner, and owners and admins change and delete them. The
+Compose setup trusts
 a fictitious one, so to try writes locally, disable authentication (see
 [Running without
 authentication](https://drs-filer.readthedocs.io/en/latest/development/#running-without-authentication));

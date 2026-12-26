@@ -4,14 +4,18 @@ Objects and the service info can be read by anyone; access URLs need an
 access token of any user, by default (see [Requiring login for
 reads](#requiring-login-for-reads), also for how to make them public, or
 to require login for all reads). Writing, i.e., registering, replacing and
-deleting objects and access methods, and posting the service info (see
-[API](api.md#endpoints)),
-requires an access token of an OpenID Connect provider that the deployment
-trusts (see [Authentication](#authentication)), and, for now, the role
-`admin` (see [Admins](#admins)). The identity provider, its claims and the
-groups mapped to `admin` are deployment configuration, without defaults
-(see [Deployment configuration](configuration.md#deployment-configuration)).
-Authentication and access control are implemented with
+deleting objects and access methods, managing the roles on objects, and
+posting the service info (see [API](api.md#endpoints)), and listing the
+objects require an access token of an OpenID Connect provider that the
+deployment trusts (see [Authentication](#authentication)). Any
+authenticated user can register objects and becomes their owner; owners
+change their objects, and maintainers delete their access methods (see
+[Roles on objects](#roles-on-objects)); admins can do everything, and only they list
+the objects and post the service info (see [Admins](#admins)). The identity
+provider, its claims and the groups mapped to `admin` are deployment
+configuration, without defaults (see [Deployment
+configuration](configuration.md#deployment-configuration)). Authentication
+and access control are implemented with
 [FOCA](https://foca.readthedocs.io/en/latest/access-control/), as in
 [TRS-Filer](https://trs-filer.readthedocs.io/en/latest/access-control/) and
 [Cloud
@@ -19,31 +23,24 @@ Registry](https://cloud-registry.readthedocs.io/en/latest/access-control/);
 see the `security` section of the
 [configuration](https://github.com/elixir-cloud-aai/drs-filer/blob/dev/drs_filer/config.yaml).
 
-!!! note "Work in progress"
-    Access control follows the other registries of ELIXIR On-Cloud step by
-    step:
-
-    - [#95](https://github.com/elixir-cloud-aai/drs-filer/issues/95):
-      owners and maintainers of objects, so that users other than admins
-      can register objects and change their own;
-    - [#92](https://github.com/elixir-cloud-aai/drs-filer/issues/92): the
-      security patterns of the other registries of ELIXIR On-Cloud.
-
 ## Authentication
 
 Access URLs (`GET /objects/{object_id}/access/{access_id}`) require an
 access token by default, of any user (see [Requiring login for
-reads](#requiring-login-for-reads)). The other read operations (the `GET`
-endpoints), the service info, the API specification
-(`/ga4gh/drs/v1/openapi.json`) and the Swagger UI (`/ga4gh/drs/v1/ui/`) are
-public, and ignore tokens; so are the [authorization
-info](#authorization-info) of objects (`OPTIONS`), which tells clients
-which reads need a token, and the [passport `POST`
+reads](#requiring-login-for-reads)). The object list (`GET /objects`) always
+requires one, of an admin (see [Admins](#admins)). The other read
+operations (`GET /objects/{object_id}`), the service info, the API
+specification (`/ga4gh/drs/v1/openapi.json`) and the Swagger UI
+(`/ga4gh/drs/v1/ui/`) are public, and ignore tokens; so are the
+[authorization info](#authorization-info) of objects (`OPTIONS`), which
+tells clients which reads need a token, and the [passport `POST`
 endpoints](api.md#passport-post-endpoints), which answer `501`. All write
 operations of DRS-Filer (`POST /objects/register`, `PUT` and `DELETE
 /objects/{object_id}`, `DELETE /objects/{object_id}/access/{access_id}`,
-`POST /service-info`) require an access token of a trusted issuer, sent as
-a bearer token (the scheme `BearerAuth` of the DRS specification):
+the [roles on objects](#roles-on-objects) under
+`/objects/{object_id}/permissions`, `POST /service-info`) require an access
+token of a trusted issuer, sent as a bearer token (the scheme `BearerAuth`
+of the DRS specification):
 
 ```bash
 curl -X POST "http://localhost:8080/ga4gh/drs/v1/objects/register" \
@@ -75,8 +72,8 @@ client of your own for scripts. DRS-Filer accepts tokens only:
 
 DRS-Filer reads the user's group memberships from the group claim
 (`security.access_control.claim_groups`, needed for the [admin
-role](#admins)). Claims in `security.auth.userinfo_claims` are read from the
-identity provider's user info endpoint with the token, for identity
+role](#admins) and [roles of groups](#roles-of-groups)). Claims in
+`security.auth.userinfo_claims` are read from the identity provider's user info endpoint with the token, for identity
 providers that don't put them in access tokens, so the token must be allowed
 to release them (e.g., request the corresponding scopes when logging in).
 Tokens are validated by
@@ -87,15 +84,146 @@ disabled with a config overlay (see [Running without
 authentication](development.md#running-without-authentication)); never do
 this in deployments.
 
+## Roles on objects
+
+As for tools in
+[TRS-Filer](https://trs-filer.readthedocs.io/en/latest/access-control/#roles-on-tools)
+and services in [Cloud
+Registry](https://cloud-registry.readthedocs.io/en/latest/access-control/#roles-on-services):
+
+- Any authenticated user can register an object (`POST /objects/register`,
+  or `PUT /objects/{object_id}` with the identifier of no object) and
+  becomes its **owner**. Identifiers of new objects must not contain commas
+  or line breaks (`400 Bad Request`), as roles can't be stored for them.
+- Owners can replace (`PUT`) and delete (`DELETE`) their objects, delete
+  their access methods (`DELETE /objects/{object_id}/access/{access_id}`),
+  and grant other users the roles `owner` or `maintainer` on them, by
+  their user identifier (the `sub` claim, namespaced by its issuer as
+  `<namespace>|<sub>`, also with a single trusted issuer, for example
+  `https://login.example.org/oidc/|alice`; see [User
+  identifiers](configuration.md#user-identifiers); encode it in URLs,
+  slashes may also be kept):
+
+  ```bash
+  curl -X PUT "http://localhost:8080/ga4gh/drs/v1/objects/<object_id>/permissions/users/<user-id>" \
+    -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+    -d '{"role": "maintainer"}'
+  ```
+
+  `GET /objects/<object_id>/permissions` lists the roles granted on an
+  object, as `{"subject_type": "user", "subject": <user-id>, "role":
+  <role>}` (and `"subject_type": "group"` for [groups](#roles-of-groups),
+  `"subject_type": "client"` for service clients, see below), and `DELETE
+  /objects/<object_id>/permissions/users/<user-id>` revokes them. The last owner of an object can't be removed or downgraded (`409
+  Conflict`); delete the object instead.
+- **Maintainers** can delete access methods, but not replace or delete the
+  object, or change its roles. DRS-Filer has no endpoints to add or replace
+  single access methods: they change with the whole object (`PUT`), which
+  is for owners.
+- [Admins](#admins) can do everything.
+- Everybody else gets `403 Forbidden` for changes of objects (`PUT` of a
+  stored object included) and their roles, and for listing the roles.
+
+Objects that a service client registers (a client in
+`security.auth.service_clients`, with a token of its own) are owned by the
+client, or by the user it names if it may act for users
+(`on_behalf_of`, see FOCA's [service
+clients](https://foca.readthedocs.io/en/latest/access-control/)). The
+API has no endpoints for roles of clients: a client's owner role can't be
+revoked or changed, only the object deleted; and if the client is removed
+from `security.auth.service_clients`, its role no longer applies, and the
+objects that only it owns can then only be changed by admins. Have
+clients grant an owner to a user or group after registering, or act for
+users.
+
+Roles on a bundle (an object with `contents`) apply to the bundle only, not
+to the objects it lists; listing an object in a bundle needs no role on it,
+as bundles only refer to objects.
+
+Deleting an object revokes all roles granted on it, so an object
+registered later with the same identifier belongs to whoever registers it.
+
+!!! warning
+    Any authenticated user of a trusted issuer can register objects, under
+    any identifier not in use, also that of a deleted object, whose DRS URI
+    others may still hold; and nothing limits the number of objects and
+    roles a user creates. With identity providers whose users you don't all
+    trust (for example a broad community login), restrict registering to a
+    group: replace the rule `register-objects` (for example
+    `register-objects: [p, registrant, /ga4gh/drs/v1/objects/register,
+    POST]`, with a group mapped to `registrant`). Clients can tell a
+    replaced object by its checksums.
+Who registered an object and when, and when it last changed (replaced, or an
+access method deleted), is stored with the object (internal fields
+`_createdBy`, `_createdAt` and `_updatedAt`, not served by the API);
+replacing an object keeps who registered it and when.
+
+Objects stored before objects had owners have none: only admins can change
+them, and grant them an owner (`PUT
+/objects/<object_id>/permissions/users/<user-id>` with `{"role":
+"owner"}`); the role `maintainer` is only granted on objects with an owner
+(`400 Bad Request` otherwise). See the [upgrade
+guide](upgrading.md#owners-of-objects).
+
+Roles are granted, revoked and listed with FOCA's [resource ownership
+helpers](https://foca.readthedocs.io/en/latest/access-control/#resource-ownership)
+and its ready-made role controllers, for the roles in
+`security.access_control.resource_roles` (`owner` and `maintainer`; don't
+change them, as the API and the policies are written for them). What each
+role may do is set by the named rules of `security.access_control.policies`
+(for example `owners-change-objects`, `maintainers-delete-access-methods`),
+which overlays can change by name; `register-objects` lets any
+authenticated user register objects. Groups must not be mapped to these
+roles (`security.access_control.group_mapping`), as all members of such a
+group would have the role on all objects; FOCA refuses to start then.
+
+Without authentication (see [Running without
+authentication](development.md#running-without-authentication), for local
+development only), objects get no owners, and the roles can't be managed
+(`403 Forbidden`).
+
+## Roles of groups
+
+Owners can also grant these roles to **groups** they are members of, by the
+group (a value of the group claim, for example a group of the team that
+maintains the object), URL-encoded in the path (for example `:` as `%3A`
+and `#` as `%23` for entitlements); all members of the group then have the
+role, so team changes are handled centrally in the identity provider
+instead of per object:
+
+```bash
+curl -X PUT "http://localhost:8080/ga4gh/drs/v1/objects/<object_id>/permissions/groups/urn%3Aexample%3Agroup%3Adata-team%23login.example.org" \
+  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+  -d '{"role": "owner"}'
+```
+
+Granting roles to groups the owner is not a member of is refused (`403
+Forbidden`), as owners could otherwise hand an object to any group; admins
+can grant roles to any group. Any owner can revoke the roles of a group
+(`DELETE /objects/<object_id>/permissions/groups/<group>`). Groups count as
+owners: the last user owner can be removed while a group is owner, and the
+last owner group can't be removed or downgraded (`409 Conflict`). Roles of
+groups apply because the base config sets
+`security.access_control.keep_group_subjects` (all values of the group
+claim are used as subjects, besides the admin group mapping); don't unset
+it in overlays.
+
+!!! warning
+    All members of an owner group are owners: they can list the identifiers
+    of all users with roles on the object, and remove the other owners,
+    users and groups. Don't grant roles to broad groups, for example to all
+    members of a virtual organization (VO), but to groups of the team that
+    maintains the object.
+
 ## Admins
 
 Members of the groups that the deployment maps to the role `admin`
 (`security.access_control.group_mapping`) are **admins**: they can do
 everything, i.e., register, replace and delete all objects and access
-methods, and post the service info. Until objects have owners
-([#95](https://github.com/elixir-cloud-aai/drs-filer/issues/95)), only
-admins can write: no policy rule allows writes to other users, who get `403
-Forbidden`. E.g., with the group claim `groups`:
+methods, manage the roles on all objects, list the objects (`GET
+/objects`) and post the service info. Only admins list the objects and post
+the service info, as no policy rule allows it to other users, who get `403
+Forbidden`. For example, with the group claim `groups`:
 
 ```yaml
 security:
@@ -108,11 +236,14 @@ security:
 The app refuses to start without a group mapped to `admin`
 (`security.access_control.require_admin`, FOCA), unless a deployment sets
 `require_admin: false` (as the Docker Compose setup does): then nobody can
-write. On startup, FOCA logs the groups mapped to `admin`.
+change objects of others, list the objects or post the service info. On
+startup, FOCA logs the groups mapped to `admin`. Like TRS-Filer, DRS-Filer
+has no admin mode: admins act as admins on every request, without the
+header `X-Request-Roles`.
 
-To let other users write, map a group to a role of your own and give the
-role write rules in a config overlay, e.g., for editors who may register,
-replace and delete all objects:
+To let other users change all objects, map a group to a role of your own and
+give the role write rules in a config overlay, for example for editors who
+may register, replace and delete all objects:
 
 ```yaml title="editors.yaml"
 security:
@@ -126,14 +257,20 @@ security:
             editors-delete-access-methods: [p, editor, "/ga4gh/drs/v1/objects/:object_id/access/:access_id", DELETE]
 ```
 
-Mappings are merged with those of the base config, but `group_mapping` has
-no entries there, so an overlay that sets it lists the admin groups, too.
+Editors can then change all objects, also those that others registered,
+but not their roles, nor list the objects or post the service info. Don't
+give such roles rules for all paths under `/objects/` (for example
+`/ga4gh/drs/v1/objects/*`), as these would also let them change the roles
+on objects (`/objects/{object_id}/permissions/...`), i.e., make themselves
+owners. Mappings are merged with those of the base config, but
+`group_mapping` has no entries there, so an overlay that sets it lists the
+admin groups, too.
 
 Rules and FOCA's permissions API can also give roles to single users, named
-by their identifier namespaced by issuer (`user:<namespace>|<sub>`, e.g.,
-`[g, "user:https://login.example.org/oidc/|alice", admin]`), also with a
-single trusted issuer; bare users (`user:alice`) apply to nobody, unless the
-issuer keeps its subjects bare with `namespace: ""` (see [User
+by their identifier namespaced by issuer (`user:<namespace>|<sub>`, for
+example `[g, "user:https://login.example.org/oidc/|alice", admin]`), also
+with a single trusted issuer; bare users (`user:alice`) apply to nobody,
+unless the issuer keeps its subjects bare with `namespace: ""` (see [User
 identifiers](configuration.md#user-identifiers)).
 
 ### Group membership changes
@@ -174,8 +311,8 @@ scheme of DRS):
     ```
 
 - [`drs_filer/api/patches/login-for-reads.yaml`](https://github.com/elixir-cloud-aai/drs-filer/blob/dev/drs_filer/api/patches/login-for-reads.yaml),
-  for the other reads (`GET /objects`, `GET /objects/{object_id}`), which
-  deployments add:
+  for the reads of objects (`GET /objects/{object_id}`), which deployments
+  add:
 
     ```yaml
     --8<-- "drs_filer/api/patches/login-for-reads.yaml"
@@ -186,9 +323,10 @@ Unauthorized` (also for objects and access methods that don't exist, so
 that their existence doesn't show); any authenticated user may read, by the
 default policies (in `security.access_control.policies`, which are only
 evaluated for reads that require login): `get-access-urls` (`GET
-/objects/{object_id}/access/{access_id}`), `list-objects` (`GET /objects`)
-and `get-objects` (`GET /objects/{object_id}`). `GET /service-info`, the API
-specification (`openapi.json`) and the Swagger UI (`ui/`) stay public. The
+/objects/{object_id}/access/{access_id}`) and `get-objects` (`GET
+/objects/{object_id}`). The object list (`GET /objects`) always requires a
+token, of an admin (see [Admins](#admins)), whatever the patches. `GET
+/service-info`, the API specification (`openapi.json`) and the Swagger UI (`ui/`) stay public. The
 service info has the number and total size of the objects
 (`drs.objectCount`, `drs.totalObjectSize`); deployments that require login
 for all reads so that not even that shows set `custom.stats.enabled:
@@ -273,15 +411,15 @@ security:
             drs-readers: reader
         policies:
             get-access-urls: [p, reader, "/ga4gh/drs/v1/objects/:object_id/access/:access_id", "GET|HEAD"]
-            list-objects: [p, reader, /ga4gh/drs/v1/objects, "GET|HEAD"]
             get-objects: [p, reader, "/ga4gh/drs/v1/objects/:object_id", "GET|HEAD"]
 ```
 
 The rules only apply to the reads that require login: with the default
-patches, `list-objects` and `get-objects` have no effect, and objects stay
-public. If an overlay of the deployment gives the policies as a list, which
-replaces the rules of the base config, add these rules to the list (FOCA
-refuses named rules after a list).
+patches, `get-objects` has no effect, and objects stay public. Readers
+don't list the objects, which only admins may. If an overlay of the
+deployment gives the policies as a list, which replaces the rules of the
+base config, add these rules to the list (FOCA refuses named rules after a
+list).
 
 !!! danger "With great power comes great responsibility"
     Patches and rules in overlays can weaken or remove authentication and

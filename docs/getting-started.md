@@ -54,7 +54,8 @@ docker compose logs
 
 Register an object (see [Registering objects](api.md#registering-objects)),
 which returns its identifier, then get it by that identifier. Registering
-needs an access token of an admin (see [Access control](access-control.md));
+needs an access token of any user of the identity provider, who becomes the
+owner of the object (see [Access control](access-control.md));
 without an identity provider, start the app without authentication first
 (see [Running without
 authentication](development.md#running-without-authentication)), and leave
