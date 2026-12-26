@@ -26,9 +26,9 @@ changes. Check clients of FOCA's permissions API:
   such a rule was stored, but applied to nobody. This holds for the app's
   access control model; rules of custom models aren't checked. Name users as
   `user:<namespace>|<sub>` (see [User
-  identifiers](configuration.md#user-identifiers)). Issuers with `namespace:
-  ""` keep their users bare, and nothing changes for them. Stored rules of
-  such users can still be deleted.
+  identifiers](configuration.md#user-identifiers)). Bare users of issuers
+  with `namespace: ""` stay valid. Stored rules of refused users can still be
+  deleted.
 
 ## FOCA 0.23
 
