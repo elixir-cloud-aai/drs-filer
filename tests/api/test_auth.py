@@ -173,7 +173,7 @@ def test_write_too_large(
 @pytest.mark.parametrize(
     "token",
     [
-        pytest.param({"key": rsa.generate_private_key(65537, 2048)}, id="key"),
+        pytest.param({"key": rsa.generate_private_key(65537, 3072)}, id="key"),
         pytest.param({"expired": True}, id="expired"),
         pytest.param({"audience": "other-client"}, id="audience"),
         pytest.param({"issuer": "https://other.example.org/"}, id="issuer"),
@@ -430,6 +430,52 @@ def test_bare_users_in_rules_fail_start(
     )
     with pytest.raises(ValueError, match="alice"):
         create_app()
+
+
+@pytest.mark.parametrize(
+    ("issuer", "user", "status"),
+    [
+        pytest.param(ISSUER, f"user:{ISSUER}|{USER}", 200, id="namespaced"),
+        pytest.param(ISSUER, f"user:{USER}", 400, id="bare"),
+        pytest.param(
+            {"issuer": ISSUER, "namespace": ""}, f"user:{USER}", 200, id="opt-out"
+        ),
+    ],
+)
+def test_users_in_permissions_api(
+    mongo_client: MongoClient[dict[str, Any]],
+    overlay: Path,
+    issuer: str | dict[str, str],
+    user: str,
+    status: int,
+) -> None:
+    """The permissions API refuses users that no trusted issuer has.
+
+    Roles of such users (e.g., bare ones, unless the issuer has the namespace
+    `""`) would apply to nobody (see "FOCA 0.25" in `docs/upgrading.md`).
+
+    Args:
+        mongo_client: MongoDB client of the app.
+        overlay: Config overlay of the test.
+        issuer: Trusted issuer, as configured.
+        user: User whom an admin grants the role `admin`.
+        status: Expected status of the response.
+    """
+    overlay.write_text(yaml.safe_dump({"security": {"auth": {"issuers": [issuer]}}}))
+    client = create_app().app.test_client()
+    response = client.post(
+        "/admin/access-control/permissions",
+        json={"policy_type": "g", "rule": {"v0": user, "v1": "admin"}},
+        headers=make_headers(ADMIN),
+    )
+    assert response.status_code == status, body(response)
+    if status == 400:
+        assert "unknown-user" in response.text
+    # The role applies if it was granted
+    response = client.post(
+        f"{API}/objects/register", json=drs_object(), headers=make_headers(USER)
+    )
+    assert response.status_code == (200 if status == 200 else 403), body(response)
 
 
 @pytest.mark.parametrize(("method", "path"), WRITES_WITH_BODY)

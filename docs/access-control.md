@@ -135,6 +135,8 @@ by their identifier namespaced by issuer (`user:<namespace>|<sub>`, e.g.,
 single trusted issuer; bare users (`user:alice`) apply to nobody, unless the
 issuer keeps its subjects bare with `namespace: ""` (see [User
 identifiers](configuration.md#user-identifiers)).
+Rules that name such users are refused: in `policies` on startup, and by the
+permissions API with `400`.
 
 ### Group membership changes
 
