@@ -930,7 +930,7 @@ build-system = [
 requires-dist = [
     { name = "ast-grep-cli", marker = "extra == 'dev'", specifier = ">=0.51" },
     { name = "coverage", marker = "extra == 'dev'", specifier = ">=7.10" },
-    { name = "foca", specifier = ">=0.23.0,<0.24" },
+    { name = "foca", specifier = ">=0.25.0,<0.26" },
     { name = "gunicorn", specifier = ">=26.2.0,<28" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6.1,<2" },
     { name = "mkdocs-material", marker = "extra == 'docs'", specifier = ">=9.7,<10" },
@@ -996,7 +996,7 @@ wheels = [
 
 [[package]]
 name = "foca"
-version = "0.23.0"
+version = "0.25.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "addict" },
@@ -1019,9 +1019,9 @@ dependencies = [
     { name = "urllib3" },
     { name = "werkzeug" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/84/21/4c4c58cee4bbeff6429e10e267750e3f389ae3fca942d46b213e2d60aaf4/foca-0.23.0.tar.gz", hash = "sha256:b2948394531d6719100131f01e56087263629efddb16e861c9702a31db762769", size = 824294, upload-time = "2026-11-25T22:05:28.957Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/91/7c/76b7a08c6c36ff3b959577ca2c298de9b2ac4392050bc1ce77883d0afbed/foca-0.25.0.tar.gz", hash = "sha256:3d8b573d833ec89f124ee71252778cb3cf43e1696b7f94b63c9b0be22eb1bbf7", size = 875373, upload-time = "2026-12-26T06:25:08.155Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bb/09/88e61dfa67db8bf3fe99455dacce6117022e4e91b8a28c15714dd312bb58/foca-0.23.0-py3-none-any.whl", hash = "sha256:f365f2d9e5d39465cba38bceaa2af61d655cb13cc1c42241a960a29c922b20aa", size = 424843, upload-time = "2026-11-25T22:05:27.504Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/66/df8d9ae8db607a145727e652e2d92ffeaa73026035bb4c573ccbf58d89bb/foca-0.25.0-py3-none-any.whl", hash = "sha256:9fdede50de03ea7feadc2d3cd6239c34263633a4014f4f2515c63e11c039113b", size = 451677, upload-time = "2026-12-26T06:25:06.793Z" },
 ]
 
 [[package]]
