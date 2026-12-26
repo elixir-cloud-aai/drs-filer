@@ -10,8 +10,9 @@ dependency build` (see [Installation](#installation)).
 
 Reads are public, except access URLs, which need an access token by
 default, and the object list, which needs an admin's; writes need an access
-token of the identity provider that `config` sets (any user registers
-objects and owns them; owners and admins change them) (see [Configuration](#configuration) and [Access
+token of the identity provider that `config` sets: any user registers
+objects and owns them, owners and admins change them (see
+[Configuration](#configuration) and [Access
 control](https://drs-filer.readthedocs.io/en/latest/access-control/)).
 
 ## Configuration

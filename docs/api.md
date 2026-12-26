@@ -44,8 +44,9 @@ change objects, their roles and the service info (`POST /objects/register`,
 `PUT` and `DELETE` of objects, `DELETE` of access methods,
 `/objects/{object_id}/permissions`, `POST /service-info`) need an access
 token, sent as a bearer token (`Authorization: Bearer <token>`): any
-authenticated user registers objects and becomes their owner, owners and
-maintainers change their objects, and only admins post the service info;
+authenticated user registers objects and becomes their owner, owners
+change their objects, maintainers delete their access methods, and only
+admins post the service info;
 see [Access control](access-control.md).
 
 ## Endpoints

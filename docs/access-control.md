@@ -9,8 +9,8 @@ posting the service info (see [API](api.md#endpoints)), and listing the
 objects require an access token of an OpenID Connect provider that the
 deployment trusts (see [Authentication](#authentication)). Any
 authenticated user can register objects and becomes their owner; owners
-and maintainers change their objects (see [Roles on
-objects](#roles-on-objects)); admins can do everything, and only they list
+change their objects, and maintainers delete their access methods (see
+[Roles on objects](#roles-on-objects)); admins can do everything, and only they list
 the objects and post the service info (see [Admins](#admins)). The identity
 provider, its claims and the groups mapped to `admin` are deployment
 configuration, without defaults (see [Deployment
@@ -72,8 +72,8 @@ client of your own for scripts. DRS-Filer accepts tokens only:
 
 DRS-Filer reads the user's group memberships from the group claim
 (`security.access_control.claim_groups`, needed for the [admin
-role](#admins) and [roles of groups](#roles-of-groups)). Claims in `security.auth.userinfo_claims` are read from the
-identity provider's user info endpoint with the token, for identity
+role](#admins) and [roles of groups](#roles-of-groups)). Claims in
+`security.auth.userinfo_claims` are read from the identity provider's user info endpoint with the token, for identity
 providers that don't put them in access tokens, so the token must be allowed
 to release them (e.g., request the corresponding scopes when logging in).
 Tokens are validated by
@@ -130,6 +130,17 @@ as bundles only refer to objects.
 
 Deleting an object revokes all roles granted on it, so an object
 registered later with the same identifier belongs to whoever registers it.
+
+!!! warning
+    Any authenticated user of a trusted issuer can register objects, under
+    any identifier not in use, also that of a deleted object, whose DRS URI
+    others may still hold; and nothing limits the number of objects and
+    roles a user creates. With identity providers whose users you don't all
+    trust (for example a broad community login), restrict registering to a
+    group: replace the rule `register-objects` (for example
+    `register-objects: [p, registrant, /ga4gh/drs/v1/objects/register,
+    POST]`, with a group mapped to `registrant`). Clients can tell a
+    replaced object by its checksums.
 Who registered an object and when, and when it last changed (replaced, or an
 access method deleted), is stored with the object (internal fields
 `_createdBy`, `_createdAt` and `_updatedAt`, not served by the API);
@@ -302,8 +313,8 @@ default policies (in `security.access_control.policies`, which are only
 evaluated for reads that require login): `get-access-urls` (`GET
 /objects/{object_id}/access/{access_id}`) and `get-objects` (`GET
 /objects/{object_id}`). The object list (`GET /objects`) always requires a
-token, of an admin (see [Admins](#admins)), whatever the patches. `GET /service-info`, the API
-specification (`openapi.json`) and the Swagger UI (`ui/`) stay public. The
+token, of an admin (see [Admins](#admins)), whatever the patches. `GET
+/service-info`, the API specification (`openapi.json`) and the Swagger UI (`ui/`) stay public. The
 service info has the number and total size of the objects
 (`drs.objectCount`, `drs.totalObjectSize`); deployments that require login
 for all reads so that not even that shows set `custom.stats.enabled:
@@ -393,9 +404,10 @@ security:
 
 The rules only apply to the reads that require login: with the default
 patches, `get-objects` has no effect, and objects stay public. Readers
-don't list the objects, which only admins may. If an overlay of the deployment gives the policies as a list, which
-replaces the rules of the base config, add these rules to the list (FOCA
-refuses named rules after a list).
+don't list the objects, which only admins may. If an overlay of the
+deployment gives the policies as a list, which replaces the rules of the
+base config, add these rules to the list (FOCA refuses named rules after a
+list).
 
 !!! danger "With great power comes great responsibility"
     Patches and rules in overlays can weaken or remove authentication and

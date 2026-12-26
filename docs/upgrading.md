@@ -8,7 +8,8 @@ repository's default branch, newest first.
 !!! warning "Breaking changes"
     Objects have owners and maintainers; any authenticated user can
     register objects. The object list (`GET /objects`) needs an admin's
-    token.
+    token. `PUT /objects/{object_id}` refuses new identifiers with commas
+    or line breaks (`400`).
 
 Objects have roles, as tools in TRS-Filer (#95; see [Roles on
 objects](access-control.md#roles-on-objects)): any authenticated user can
@@ -43,9 +44,10 @@ admins do everything. Check deployments and clients:
   other users get an object by its identifier (`GET
   /objects/{object_id}`) instead. The rule `list-objects` is gone, and
   `api/patches/login-for-reads.yaml` covers only `GET /objects/{object_id}`;
-  overlays that set `list-objects` (for example readers, see
-  [Readers](access-control.md#readers)) add a rule that has no effect, as
-  the list stays for admins: remove it.
+  remove `list-objects` from overlays that set it (for example for readers,
+  see [Readers](access-control.md#readers)): as the list now always
+  requires a token, such a rule is enforced and lets its subjects (for
+  example all users, `"*"`) list all objects.
 - **New rules and settings:** `security.access_control.resource_roles`
   (`owner`, `maintainer`), `keep_group_subjects: true` and the rules
   `register-objects`, `owners-*` and `maintainers-*` in the base config.
@@ -61,6 +63,11 @@ admins do everything. Check deployments and clients:
   (`<namespace>|<sub>`), unless the issuer keeps its subjects bare
   (`namespace: ""`, see [FOCA 0.23](#foca-023)); don't change the
   namespace of an issuer later, or its users lose their roles.
+- **Identifiers of new objects:** `PUT /objects/{object_id}` with a new
+  identifier that contains a comma or a line break, is `*`, `.` or `..`,
+  starts with `:` or `#`, or is too long gets `400 Bad Request`, as roles
+  can't be stored for it. Stored objects with such identifiers can still be
+  read, replaced and deleted by admins.
 - **Concurrent changes:** `PUT /objects/{object_id}` gets `409 Conflict` if
   the object was deleted, or deleted and registered again, while it was
   replaced, and `403 Forbidden` if another user registered the identifier
