@@ -29,11 +29,12 @@ with the identifier.
 """
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import logging
 from typing import Any
+from uuid import uuid4
 
-from flask import g
+from flask import has_request_context, request
 from foca.security.access_control import (
     ResourceRole,
     add_owner,
@@ -60,8 +61,14 @@ logger = logging.getLogger(__name__)
 # Collection of the identifiers of deleted objects, with the time of their
 # deletion (`reserve()`)
 RESERVATIONS = "deleted_objects"
-# Attribute of `flask.g` with the time a request started
-_STARTED = "drs_filer_request_started"
+# How long a claim on a reserved identifier holds (`claim()`): longer than
+# any request
+CLAIM_TIMEOUT = timedelta(minutes=5)
+# Role that stays on reserved identifiers (`reserve()`)
+OWNER = "owner"
+# Key of the WSGI environment of a request with the time it started (per
+# request, unlike `flask.g`, which nested requests of tests share)
+_STARTED = "drs_filer.request_started"
 
 
 def object_path(object_id: str) -> str:
@@ -113,20 +120,34 @@ def is_reserved(object_id: str) -> bool:
     return reservations.count_documents({"id": object_id}, limit=1) > 0
 
 
-def reserve(object_id: str) -> None:
+def reserve(object_id: str, stored_id: Any) -> bool:
     """Reserve the identifier of an object about to be deleted.
 
     The owner roles of the object stay on its path, for its owners to
     register the identifier again; the other roles (maintainers) are
     revoked. Call this before deleting the object, so that requests find
-    either the object or the reservation.
+    either the object or the reservation. A new reservation replaces an
+    earlier one, and any claim on it (cf. `claim()`).
+
+    Nothing changes if the object was deleted meanwhile, so that a request
+    authorized for it doesn't revoke the roles of an object registered
+    again with the identifier. FOCA's role writes can't be conditioned on
+    the object, so an object registered again between this check and the
+    revocation (microseconds) would lose its maintainers.
 
     Args:
         object_id: Object identifier.
+        stored_id: MongoDB identifier (`_id`) of the object to delete.
+
+    Returns:
+        Whether the identifier was reserved; `False` if the object was
+        deleted meanwhile.
     """
+    if not get_collection("objects").count_documents({"_id": stored_id}, limit=1):
+        return False
     path = object_path(object_id)
     for role in list_roles(path):
-        if role.role != "owner":
+        if role.role != OWNER:
             remove_resource_role(
                 subject=role.subject,
                 role=role.role,
@@ -134,17 +155,68 @@ def reserve(object_id: str) -> None:
                 subject_type=role.subject_type,
             )
     get_collection(RESERVATIONS).update_one(
-        {"id": object_id}, {"$set": {"deleted_at": now()}}, upsert=True
+        {"id": object_id},
+        {"$set": {"deleted_at": now()}, "$unset": {"claim": "", "claimed_at": ""}},
+        upsert=True,
     )
+    return True
 
 
-def release(object_id: str) -> None:
-    """Release the reserved identifier of an object registered again.
+def claim(object_id: str) -> str | None:
+    """Claim a reserved identifier, before registering it again.
+
+    Only one request at a time may register a reserved identifier again, so
+    that the others don't revoke the roles of its new object (cf.
+    `take_roles()`). Claims older than `CLAIM_TIMEOUT` (of requests that
+    stopped before they released or gave up their claim) may be taken over.
 
     Args:
         object_id: Object identifier.
+
+    Returns:
+        Token of the claim, to release it (cf. `release()`, `unclaim()`);
+        `None` if the identifier isn't reserved (any more), or another
+        request claimed it.
     """
-    if get_collection(RESERVATIONS).delete_one({"id": object_id}).deleted_count:
+    token = uuid4().hex
+    claimed = get_collection(RESERVATIONS).find_one_and_update(
+        {
+            "id": object_id,
+            "$or": [
+                {"claim": {"$exists": False}},
+                {"claimed_at": {"$lt": now() - CLAIM_TIMEOUT}},
+            ],
+        },
+        {"$set": {"claim": token, "claimed_at": now()}},
+    )
+    return token if claimed is not None else None
+
+
+def unclaim(object_id: str, token: str) -> None:
+    """Give up a claim on a reserved identifier (cf. `claim()`).
+
+    Args:
+        object_id: Object identifier.
+        token: Token of the claim.
+    """
+    get_collection(RESERVATIONS).update_one(
+        {"id": object_id, "claim": token},
+        {"$unset": {"claim": "", "claimed_at": ""}},
+    )
+
+
+def release(object_id: str, token: str) -> None:
+    """Release the reserved identifier of an object registered again.
+
+    Only the claimed reservation is removed, not one of a later deletion of
+    the new object.
+
+    Args:
+        object_id: Object identifier.
+        token: Token of the claim (cf. `claim()`).
+    """
+    reservations = get_collection(RESERVATIONS)
+    if reservations.delete_one({"id": object_id, "claim": token}).deleted_count:
         logger.info(
             "Reserved identifier '%s' registered again by '%s'.",
             escape_log_value(object_id),
@@ -156,7 +228,8 @@ def take_roles(object_id: str) -> list[ResourceRole]:
     """Revoke the roles left on a reserved identifier, before it is reused.
 
     So that the former owners have no role on the new object, not even
-    until its owner is granted (cf. `own_object()`).
+    until its owner is granted (cf. `own_object()`). Only for the request
+    that claimed the identifier (cf. `claim()`).
 
     Args:
         object_id: Object identifier.
@@ -194,7 +267,7 @@ def record_request_start() -> None:
     Registered with `before_request`, so that the time precedes FOCA's
     enforcement of the policies, which happens when the operation is called.
     """
-    setattr(g, _STARTED, datetime.now(UTC))
+    request.environ[_STARTED] = datetime.now(UTC)
 
 
 def request_started() -> datetime:
@@ -204,8 +277,10 @@ def request_started() -> datetime:
         Time the request started; the current time if it wasn't recorded
         (outside requests of the app).
     """
-    started: datetime = getattr(g, _STARTED, None) or datetime.now(UTC)
-    return started
+    started: datetime | None = (
+        request.environ.get(_STARTED) if has_request_context() else None
+    )
+    return started or datetime.now(UTC)
 
 
 def check_started_after(object_id: str, stored: dict[str, Any]) -> None:
@@ -264,8 +339,9 @@ def find_object(object_id: str) -> dict[str, Any]:
 def own_object(object_id: str, stored_id: Any) -> None:
     """Make the subject of the current request owner of a new object.
 
-    Roles left on the identifier (e.g., if revoking those of a deleted object
-    failed) are revoked first, as they don't apply to the new object.
+    Roles left on the identifier (e.g., the owner roles of a reserved
+    identifier, or roles granted by a concurrent request) are revoked first,
+    as they don't apply to the new object.
     Nothing is granted to requests without a subject, which only happen when
     authentication is disabled (see "Running without authentication" in
     `docs/development.md`). If the object was deleted meanwhile (and maybe

@@ -624,3 +624,290 @@ def test_delete_access_method_deleted_meanwhile(
     response = client.delete(f"{PATH}/access/{access_id}", headers=make_headers(USER))
     assert response.status_code == 404, body(response)
     assert list(objects.find()) == successors
+
+
+def _path_roles(client: FlaskClient, object_id: str) -> set[tuple[str, str, str]]:
+    """Get the roles stored on the path of an object, also if it was deleted.
+
+    Args:
+        client: Test client.
+        object_id: Object identifier.
+
+    Returns:
+        Subject type, subject and role of each role.
+    """
+    with client.application.test_request_context():
+        return {
+            (role.subject_type, role.subject, role.role)
+            for role in permissions.list_roles(permissions.object_path(object_id))
+        }
+
+
+def test_deletion_revokes_maintainers(client: FlaskClient) -> None:
+    """Deleting an object keeps only the owner roles on its identifier.
+
+    Args:
+        client: Test client.
+    """
+    assert _put(client, USER).status_code == 200
+    assert _grant(client, OBJECT_ID, COLLEAGUE, "maintainer").status_code == 200
+    response = _grant(client, OBJECT_ID, USERS_GROUP, "maintainer", group=True)
+    assert response.status_code == 200
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 200
+    assert _path_roles(client, OBJECT_ID) == {("user", namespaced(USER), "owner")}
+
+
+def test_request_start_recorded(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The start of a request is recorded before its policies are enforced.
+
+    An object deleted and registered again after the policies of a request
+    were enforced is refused (`409`), without patching the start.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        monkeypatch: Patch of the enforcement of the policies.
+    """
+    assert _put(client, USER).status_code == 200
+    is_permitted = enforcement.is_permitted
+    nested = client.application.test_client()
+
+    def reregister_after(*args: Any, **kwargs: Any) -> bool:
+        permitted = is_permitted(*args, **kwargs)
+        monkeypatch.setattr(enforcement, "is_permitted", is_permitted)
+        _reregister(objects, USER, nested)
+        return permitted
+
+    monkeypatch.setattr(enforcement, "is_permitted", reregister_after)
+    response = client.delete(PATH, headers=make_headers(ADMIN))
+    assert response.status_code == 409, body(response)
+    assert body(_roles(client, OBJECT_ID)) == _successor_roles()
+
+
+def test_concurrent_reuse_after_winner(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A former owner reusing an identifier after another did gets `403`.
+
+    And doesn't revoke the roles of the other's new object.
+
+    Args:
+        client: Test client.
+        monkeypatch: Patch of the claim of the identifier.
+    """
+    assert _put(client, USER).status_code == 200
+    assert _grant(client, OBJECT_ID, COLLEAGUE, "owner").status_code == 200
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 200
+    claim = server.claim
+    nested = client.application.test_client()
+
+    def winner_first(object_id: str) -> str | None:
+        monkeypatch.setattr(server, "claim", claim)
+        assert _put(nested, COLLEAGUE, name="winner").status_code == 200
+        return claim(object_id)
+
+    monkeypatch.setattr(server, "claim", winner_first)
+    assert _put(client, USER).status_code == 403
+    assert body(_roles(client, OBJECT_ID)) == _owner(COLLEAGUE)
+
+
+def test_concurrent_reuse_claimed(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A former owner can't reuse an identifier while another one does.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        monkeypatch: Patch of the revocation of the former owners' roles.
+    """
+    assert _put(client, USER).status_code == 200
+    assert _grant(client, OBJECT_ID, COLLEAGUE, "owner").status_code == 200
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 200
+    take_roles = server.take_roles
+    nested = client.application.test_client()
+    statuses: list[int] = []
+
+    def other_meanwhile(object_id: str) -> Any:
+        monkeypatch.setattr(server, "take_roles", take_roles)
+        statuses.append(_put(nested, COLLEAGUE, name="other").status_code)
+        return take_roles(object_id)
+
+    monkeypatch.setattr(server, "take_roles", other_meanwhile)
+    assert _put(client, USER, name="first").status_code == 200
+    assert statuses == [403]
+    assert body(_roles(client, OBJECT_ID)) == _owner(USER)
+    stored = objects.find_one({"id": OBJECT_ID})
+    assert stored is not None
+    assert stored["name"] == "first"
+
+
+def test_stale_claim_taken_over(
+    client: FlaskClient, mongo_client: MongoClient[dict[str, Any]]
+) -> None:
+    """Claims of requests that stopped expire.
+
+    Args:
+        client: Test client.
+        mongo_client: MongoDB client.
+    """
+    _put_and_delete(client)
+    mongo_client[DB][permissions.RESERVATIONS].update_one(
+        {"id": OBJECT_ID},
+        {
+            "$set": {
+                "claim": "stopped",
+                "claimed_at": datetime.now(UTC) - permissions.CLAIM_TIMEOUT * 2,
+            }
+        },
+    )
+    assert _put(client, STRANGER).status_code == 403
+    assert _put(client, USER).status_code == 200
+
+
+def test_release_keeps_later_reservation(
+    client: FlaskClient,
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reusing an identifier releases only the reservation it claimed.
+
+    Not one of a deletion of the new object right after it was owned.
+
+    Args:
+        client: Test client.
+        mongo_client: MongoDB client.
+        monkeypatch: Patch of the release of the reservation.
+    """
+    _put_and_delete(client)
+    release = server.release
+    nested = client.application.test_client()
+
+    def delete_first(object_id: str, token: str) -> None:
+        response = nested.delete(PATH, headers=make_headers(USER))
+        assert response.status_code == 200, body(response)
+        release(object_id, token)
+
+    monkeypatch.setattr(server, "release", delete_first)
+    assert _put(client, USER).status_code == 200
+    assert [r["id"] for r in _reservations(mongo_client)] == [OBJECT_ID]
+    monkeypatch.undo()
+    assert _put(client, STRANGER).status_code == 403
+    assert _put(client, USER).status_code == 200
+
+
+def test_stale_delete_keeps_successor_roles(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A deletion whose object was registered again meanwhile changes nothing.
+
+    The successor keeps its maintainers, and no reservation is written.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        mongo_client: MongoDB client.
+        monkeypatch: Patch of the reservation of the identifier.
+    """
+    assert _put(client, USER).status_code == 200
+    reserve = server.reserve
+    nested = client.application.test_client()
+
+    def reregister_first(object_id: str, stored_id: Any) -> bool:
+        monkeypatch.setattr(server, "reserve", reserve)
+        _reregister(objects, USER, nested)
+        return reserve(object_id, stored_id)
+
+    monkeypatch.setattr(server, "reserve", reregister_first)
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 404
+    assert body(_roles(client, OBJECT_ID)) == _successor_roles()
+    assert _reservations(mongo_client) == []
+
+
+def test_reuse_owner_fails(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If the owner can't be granted on reuse, the former owners keep their claim.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        monkeypatch: Patch of the grant of the owner role.
+    """
+    assert _put(client, USER).status_code == 200
+    assert _grant(client, OBJECT_ID, COLLEAGUE, "owner").status_code == 200
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 200
+
+    def fail(path: str) -> None:
+        raise RuntimeError("Can't store roles")
+
+    monkeypatch.setattr(permissions, "add_owner", fail)
+    assert _put(client, USER).status_code == 500
+    monkeypatch.undo()
+    assert objects.count_documents({}) == 0
+    assert _put(client, STRANGER).status_code == 403
+    assert _put(client, COLLEAGUE).status_code == 200
+
+
+def test_deletion_fails(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If deleting fails after the reservation, the object stays with its owner.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        monkeypatch: Patch of the deletion of the stored object.
+    """
+    assert _put(client, USER).status_code == 200
+
+    def fail(stored_id: Any) -> bool:
+        raise RuntimeError("Database down")
+
+    monkeypatch.setattr(server, "_delete_stored", fail)
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 500
+    monkeypatch.undo()
+    assert objects.count_documents({"id": OBJECT_ID}) == 1
+    assert body(_roles(client, OBJECT_ID)) == _owner(USER)
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 200
+
+
+def test_deleted_after_reserved(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An object deleted by another request after the reservation isn't found.
+
+    The identifier stays reserved.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        mongo_client: MongoDB client.
+        monkeypatch: Patch of the deletion of the stored object.
+    """
+    assert _put(client, USER).status_code == 200
+    delete_stored = server._delete_stored
+
+    def delete_first(stored_id: Any) -> bool:
+        objects.delete_one({"_id": stored_id})
+        return delete_stored(stored_id)
+
+    monkeypatch.setattr(server, "_delete_stored", delete_first)
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 404
+    assert [r["id"] for r in _reservations(mongo_client)] == [OBJECT_ID]

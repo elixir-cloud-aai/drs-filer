@@ -256,7 +256,7 @@ def test_DeleteObject(monkeypatch: pytest.MonkeyPatch) -> None:
     app tests (`tests/api/test_ownership.py`), so they aren't kept here,
     nor is the identifier reserved (`tests/api/test_reserved_ids.py`).
     """
-    monkeypatch.setattr(server, "reserve", lambda object_id: None)
+    monkeypatch.setattr(server, "reserve", lambda object_id, stored_id: True)
     app = Flask(__name__)
     app.config.foca = Config(db=MongoConfig(**MONGO_CONFIG), custom=CUSTOM_CONFIG)
     app.config.foca.db.dbs["drsStore"].collections[

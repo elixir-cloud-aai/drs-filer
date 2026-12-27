@@ -46,6 +46,7 @@ from drs_filer.ga4gh.drs.endpoints.service_info import (
     invalidates_object_stats,
 )
 from drs_filer.ga4gh.drs.permissions import (
+    claim,
     find_object,
     is_reserved,
     is_usable_id,
@@ -55,6 +56,7 @@ from drs_filer.ga4gh.drs.permissions import (
     reserve,
     restore_roles,
     take_roles,
+    unclaim,
 )
 from drs_filer.utils import get_collection, get_custom_config
 
@@ -309,7 +311,9 @@ def DeleteObject(object_id: str) -> str:
     again; the other roles are revoked. No roles are revoked after the
     deletion, so that those of an object registered again with the
     identifier meanwhile stay. Only the object stored before the request
-    started is deleted.
+    started is deleted. If deleting fails after the reservation (e.g., the
+    database fails), the object stays, without its maintainers, and with a
+    reservation that applies only once it is deleted.
 
     Args:
         object_id: Identifier of DRS object to be deleted.
@@ -324,8 +328,7 @@ def DeleteObject(object_id: str) -> str:
             (again) after the request started.
     """
     stored = find_object(object_id)
-    reserve(object_id)
-    if not _delete_stored(stored["_id"]):
+    if not reserve(object_id, stored["_id"]) or not _delete_stored(stored["_id"]):
         raise ObjectNotFound
     logger.info(
         "Object '%s' deleted by '%s'; its identifier is reserved.",
@@ -642,10 +645,19 @@ def PutObject(object_id: str) -> str:
             "Object '%s' not added: unusable identifier.", escape_log_value(object_id)
         )
         raise UnusableObjectId
+    # One request at a time registers a reserved identifier again; the
+    # reservation stays until the new object is owned, so that others can't
+    # add the object meanwhile
+    token = claim(object_id) if reserved else None
+    if reserved and token is None:
+        logger.info(
+            "Object '%s' not added: registered again by another request.",
+            escape_log_value(object_id),
+        )
+        raise Forbidden
     # The former owners lose their roles before the object is stored, so
-    # that they have none on it; the reservation stays until it is owned, so
-    # that others can't add the object meanwhile
-    roles = take_roles(object_id) if reserved else []
+    # that they have none on it
+    roles = take_roles(object_id) if token is not None else []
     try:
         # Only the object checked may be replaced, not one registered again
         # with the identifier meanwhile
@@ -656,14 +668,20 @@ def PutObject(object_id: str) -> str:
             stored_id=stored["_id"] if stored is not None else None,
             allow_replace=allow_replace,
         )
+        owned = _owned(registration)
     except Forbidden:
-        # Registered meanwhile (e.g., by another former owner): the roles
-        # aren't restored, as they would apply to that object
+        # Registered meanwhile: the roles aren't restored, as they would
+        # apply to that object
+        if token is not None:
+            unclaim(object_id, token)
         raise
     except Exception:
+        # Not stored, or deleted again as it couldn't be owned: the
+        # identifier stays reserved for the former owners
         restore_roles(object_id, roles)
+        if token is not None:
+            unclaim(object_id, token)
         raise
-    owned = _owned(registration)
-    if reserved:
-        release(object_id)
+    if token is not None:
+        release(object_id, token)
     return owned

@@ -558,10 +558,10 @@ def test_delete_object_concurrently(
     object_id = _register(client)
     reserve = server.reserve
 
-    def delete_first(id: str) -> None:
+    def delete_first(id: str, stored_id: Any) -> bool:
         if objects.delete_one({"id": id}).deleted_count and again:
             objects.insert_one({**drs_object(), "id": id, "name": "other"})
-        reserve(id)
+        return reserve(id, stored_id)
 
     monkeypatch.setattr(server, "reserve", delete_first)
     response = client.delete(f"{OBJECTS}/{object_id}", headers=make_headers(ADMIN))
