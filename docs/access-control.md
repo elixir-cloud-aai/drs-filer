@@ -161,9 +161,12 @@ In detail:
 - The object is gone: `GET` answers `404 Not Found`, and so do the role
   endpoints (`/objects/{object_id}/permissions/...`), also for its owners.
 - Its maintainers lose their role; the owner roles stay on the identifier,
-  as the record of its last owners. The reservation itself (collection
-  `deleted_objects`) holds the identifier and the time of the deletion
-  (`deleted_at`), no other data of the object.
+  as the record of its last owners. Only owner roles count: a role
+  `maintainer` left on a reserved identifier (for example granted while
+  the object was deleted) doesn't allow registering it again. The
+  reservation itself (collection `deleted_objects`) holds the identifier,
+  the time of the deletion (`deleted_at`) and a random generation, no
+  other data of the object.
 - Whoever of them registers the identifier again owns the new object
   alone: the other former owners lose their roles, and the reservation is
   removed.
@@ -179,10 +182,19 @@ In detail:
 - One request at a time registers a reserved identifier again: a former
   owner doing so while another one does gets `403`, and the other's new
   object keeps its owner, also if the identifier was registered again and
-  deleted while the request ran. A claim of a request that stopped midway
-  (for example a pod killed) expires after 5 minutes; a request still
-  running by then (for example on a stalled database) may lose the
-  identifier to another former owner.
+  deleted while the request ran. The request claims the reservation and
+  stores the former owners' roles with its claim while it registers the
+  object. A claim of a request that stopped midway (for example a pod
+  killed) expires after 5 minutes; then the next request for the
+  identifier restores those roles, so that the former owners can register
+  it again. A request still running by then (for example on a stalled
+  database) checks that it still holds its claim before it changes roles,
+  and otherwise stops (`409`); FOCA's role writes can't be conditioned on
+  the claim, so a claim that expires within microseconds of that check
+  isn't caught.
+- A new object whose identifier was reserved between its lookup and its
+  insert (by a deletion of an object with it) is deleted again: `PUT` gets
+  `403`, `POST` `409` (retry it).
 - Identifiers of objects deleted before the reservations were introduced
   aren't reserved (see the [upgrade
   guide](upgrading.md#reserved-identifiers)).
@@ -193,22 +205,28 @@ running (deleting the object or an access method, granting, revoking or
 listing roles), the request gets `409 Conflict` and doesn't touch the new
 object, also if it comes from the owner who registered it again or from an
 admin; retry it. The app compares the time the request started with the
-time the object was registered (`_createdAt`), so the pods of the app need
+time the object was registered (`_createdAt`), at the millisecond precision
+of the database, on the safe side: an object registered in the millisecond
+the request started counts as later. So the pods of the app need
 synchronized clocks (as Kubernetes nodes usually have, for example with
 NTP); a request that starts within the clock difference between two pods
 of the deletion and the new registration isn't caught. Deleting an object
 doesn't revoke any roles after the deletion, so it never touches the roles
 of an object registered again meanwhile, and a deletion that finds its
-object registered again changes nothing (`404`); FOCA can't tie role
+object registered again changes nothing (`409`); FOCA can't tie role
 changes to an object, so only a new registration within microseconds of
-that check would lose its maintainers. If the database fails while an
-object is deleted, after its identifier was reserved, the object stays
-without its maintainers, with a reservation that applies once it is
-deleted.
+that check would lose its maintainers. Deleting writes the reservation
+before it revokes the maintainers: if the database fails in between, the
+object stays, with its maintainers (or some of them), and a reservation
+that applies once it is deleted; deleting it again completes it. If a
+registered object is deleted while its owner is granted, the former
+owners keep their claim.
 
 The owner roles left on a reserved identifier name users (their
-identifiers), groups and service clients. The API never serves them (the
-role endpoints answer `404` for deleted objects); admins see them with
+identifiers), groups and service clients; so does the reservation while a
+request that registers the identifier again holds its claim (the roles
+stored with it, removed when the request ends). The API never serves them
+(the role endpoints answer `404` for deleted objects); admins see them with
 FOCA's permissions API (`/admin/access-control/`). To release a
 reservation, for example when a user asks for their data to be deleted,
 an admin either registers the identifier again and deletes the new object

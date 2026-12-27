@@ -546,7 +546,8 @@ def test_delete_object_concurrently(
 ) -> None:
     """An object deleted meanwhile is not found.
 
-    An object registered again with the identifier meanwhile isn't deleted.
+    An object registered again with the identifier meanwhile isn't deleted
+    (`409`).
 
     Args:
         client: Test client.
@@ -565,7 +566,7 @@ def test_delete_object_concurrently(
 
     monkeypatch.setattr(server, "reserve", delete_first)
     response = client.delete(f"{OBJECTS}/{object_id}", headers=make_headers(ADMIN))
-    assert response.status_code == 404
+    assert response.status_code == (409 if again else 404)
     assert objects.count_documents({"id": object_id}) == int(again)
 
 

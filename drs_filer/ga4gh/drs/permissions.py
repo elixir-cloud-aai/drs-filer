@@ -123,18 +123,20 @@ def is_reserved(object_id: str) -> bool:
 def reserve(object_id: str, stored_id: Any) -> bool:
     """Reserve the identifier of an object about to be deleted.
 
-    The owner roles of the object stay on its path, for its owners to
-    register the identifier again; the other roles (maintainers) are
-    revoked. Call this before deleting the object, so that requests find
-    either the object or the reservation. A new reservation replaces the
-    time of an earlier one, and keeps any claim on it, which then can't
-    release it (cf. `release()`).
+    Each reservation gets a generation of its own, which a new reservation
+    of the identifier replaces (a claim on the earlier one then can't
+    release it, cf. `release()`). The reservation is written first; then
+    the roles other than `owner` (maintainers) are revoked, so that a
+    failure leaves them their role, and a retry completes it. The owner
+    roles stay on the path of the object, for its owners to register the
+    identifier again. Call this before deleting the object, so that
+    requests find either the object or the reservation.
 
     Nothing changes if the object was deleted meanwhile, so that a request
-    authorized for it doesn't revoke the roles of an object registered
-    again with the identifier. FOCA's role writes can't be conditioned on
-    the object, so an object registered again between this check and the
-    revocation (microseconds) would lose its maintainers.
+    authorized for it doesn't touch an object registered again with the
+    identifier. FOCA's role writes can't be conditioned on the object, so an
+    object registered again between this check and the revocation
+    (microseconds) would lose its maintainers.
 
     Args:
         object_id: Object identifier.
@@ -146,6 +148,14 @@ def reserve(object_id: str, stored_id: Any) -> bool:
     """
     if not get_collection("objects").count_documents({"_id": stored_id}, limit=1):
         return False
+    get_collection(RESERVATIONS).update_one(
+        {"id": object_id},
+        {
+            "$set": {"deleted_at": now(), "generation": uuid4().hex},
+            "$unset": {"roles": ""},
+        },
+        upsert=True,
+    )
     path = object_path(object_id)
     for role in list_roles(path):
         if role.role != OWNER:
@@ -155,9 +165,6 @@ def reserve(object_id: str, stored_id: Any) -> bool:
                 resource=path,
                 subject_type=role.subject_type,
             )
-    get_collection(RESERVATIONS).update_one(
-        {"id": object_id}, {"$set": {"deleted_at": now()}}, upsert=True
-    )
     return True
 
 
@@ -166,11 +173,26 @@ class Claim(NamedTuple):
 
     Attributes:
         token: Token of the claim.
-        deleted_at: Time of the deletion that the claimed reservation is of.
+        generation: Generation of the claimed reservation.
+        roles: Roles of the former owners that an earlier claim of a request
+            that stopped took (cf. `take_roles()`).
     """
 
     token: str
-    deleted_at: datetime
+    generation: str | None
+    roles: list[ResourceRole]
+
+
+def _stored_roles(document: dict[str, Any]) -> list[ResourceRole]:
+    """Get the roles stored with a claim of a reservation.
+
+    Args:
+        document: The reservation.
+
+    Returns:
+        The roles.
+    """
+    return [ResourceRole(**role) for role in document.get("roles", [])]
 
 
 def claim(object_id: str) -> Claim | None:
@@ -179,10 +201,10 @@ def claim(object_id: str) -> Claim | None:
     Only one request at a time may register a reserved identifier again, so
     that the others don't revoke the roles of its new object (cf.
     `take_roles()`). Claims older than `CLAIM_TIMEOUT` (of requests that
-    stopped before they released or gave up their claim) may be taken over.
-    Only a reservation of a deletion before the current request started may
-    be claimed, as the request was authorized against the roles of an
-    earlier one.
+    stopped before they released or gave up their claim) may be taken over,
+    with the roles they took. Only a reservation of a deletion before the
+    current request started may be claimed (cf. `started_before()`), as the
+    request was authorized against the roles of an earlier one.
 
     Args:
         object_id: Object identifier.
@@ -196,7 +218,7 @@ def claim(object_id: str) -> Claim | None:
     claimed = get_collection(RESERVATIONS).find_one_and_update(
         {
             "id": object_id,
-            "deleted_at": {"$lte": request_started()},
+            "deleted_at": {"$lt": _started_ms()},
             "$or": [
                 {"claim": {"$exists": False}},
                 {"claimed_at": {"$lt": now() - CLAIM_TIMEOUT}},
@@ -206,7 +228,68 @@ def claim(object_id: str) -> Claim | None:
     )
     if claimed is None:
         return None
-    return Claim(token, claimed["deleted_at"])
+    return Claim(token, claimed.get("generation"), _stored_roles(claimed))
+
+
+def recover(object_id: str) -> None:
+    """Restore the roles that a stopped request took from a reserved identifier.
+
+    A request that stopped (e.g., a pod killed) while it registered a
+    reserved identifier again leaves its claim, with the roles of the former
+    owners it took (cf. `take_roles()`). Once the claim has expired, and no
+    object was registered, the roles are restored on the identifier, so that
+    the former owners can register it again, and the claim is removed.
+
+    Args:
+        object_id: Object identifier.
+    """
+    reservations = get_collection(RESERVATIONS)
+    stale = reservations.find_one(
+        {
+            "id": object_id,
+            "claimed_at": {"$lt": now() - CLAIM_TIMEOUT},
+            "roles": {"$exists": True},
+        }
+    )
+    if stale is None or object_exists(object_id):
+        return
+    path = object_path(object_id)
+    for role in _stored_roles(stale):
+        add_resource_role(
+            subject=role.subject,
+            role=role.role,
+            resource=path,
+            subject_type=role.subject_type,
+        )
+    reservations.update_one(
+        {"id": object_id, "claim": stale["claim"]},
+        {"$unset": {"claim": "", "claimed_at": "", "roles": ""}},
+    )
+    logger.warning(
+        "Roles on reserved identifier '%s' restored: a request that registered "
+        "it again stopped.",
+        escape_log_value(object_id),
+    )
+
+
+def holds(object_id: str, claimed: Claim) -> bool:
+    """Check that the current request still holds its claim.
+
+    A claim held longer than `CLAIM_TIMEOUT` may have been taken over, or
+    recovered (cf. `recover()`): the request then touches no roles.
+
+    Args:
+        object_id: Object identifier.
+        claimed: The claim.
+
+    Returns:
+        Whether the claim is still the request's.
+    """
+    reservations = get_collection(RESERVATIONS)
+    return (
+        reservations.count_documents({"id": object_id, "claim": claimed.token}, limit=1)
+        > 0
+    )
 
 
 def unclaim(object_id: str, claimed: Claim) -> None:
@@ -218,15 +301,15 @@ def unclaim(object_id: str, claimed: Claim) -> None:
     """
     get_collection(RESERVATIONS).update_one(
         {"id": object_id, "claim": claimed.token},
-        {"$unset": {"claim": "", "claimed_at": ""}},
+        {"$unset": {"claim": "", "claimed_at": "", "roles": ""}},
     )
 
 
 def release(object_id: str, claimed: Claim) -> None:
     """Release the reserved identifier of an object registered again.
 
-    Only the claimed reservation is removed, not one of a later deletion of
-    the new object (with a later time), whose claim is given up instead.
+    Only the claimed generation of the reservation is removed, not one of a
+    later deletion of the new object, whose claim is given up instead.
 
     Args:
         object_id: Object identifier.
@@ -234,7 +317,7 @@ def release(object_id: str, claimed: Claim) -> None:
     """
     reservations = get_collection(RESERVATIONS)
     released = reservations.delete_one(
-        {"id": object_id, "claim": claimed.token, "deleted_at": claimed.deleted_at}
+        {"id": object_id, "claim": claimed.token, "generation": claimed.generation}
     )
     if not released.deleted_count:
         unclaim(object_id, claimed)
@@ -246,33 +329,47 @@ def release(object_id: str, claimed: Claim) -> None:
     )
 
 
-def take_roles(object_id: str) -> list[ResourceRole]:
+def take_roles(object_id: str, claimed: Claim) -> list[ResourceRole] | None:
     """Revoke the roles left on a reserved identifier, before it is reused.
 
     So that the former owners have no role on the new object, not even
-    until its owner is granted (cf. `own_object()`). Only for the request
-    that claimed the identifier (cf. `claim()`).
+    until its owner is granted (cf. `own_object()`). The roles are stored
+    with the claim first, so that they can be restored if the request stops
+    (cf. `recover()`); they include those of a claim taken over.
 
     Args:
         object_id: Object identifier.
+        claimed: The claim of the request (cf. `claim()`).
 
     Returns:
         The revoked roles, to restore if the new object can't be stored
-        (cf. `restore_roles()`).
+        (cf. `restore_roles()`); `None` if the request lost its claim, and
+        nothing was revoked.
     """
     path = object_path(object_id)
-    roles = list_roles(path)
+    roles = list(dict.fromkeys([*claimed.roles, *list_roles(path)]))
+    stored = get_collection(RESERVATIONS).update_one(
+        {"id": object_id, "claim": claimed.token},
+        {"$set": {"roles": [role._asdict() for role in roles]}},
+    )
+    if not stored.matched_count:
+        return None
     remove_resource(path)
     return roles
 
 
-def restore_roles(object_id: str, roles: list[ResourceRole]) -> None:
+def restore_roles(object_id: str, claimed: Claim, roles: list[ResourceRole]) -> None:
     """Restore the roles left on a reserved identifier (cf. `take_roles()`).
+
+    Only while the request holds its claim (cf. `holds()`).
 
     Args:
         object_id: Object identifier.
+        claimed: The claim of the request.
         roles: Roles to restore.
     """
+    if not holds(object_id, claimed):
+        return
     path = object_path(object_id)
     for role in roles:
         add_resource_role(
@@ -305,13 +402,26 @@ def request_started() -> datetime:
     return started or datetime.now(UTC)
 
 
+def _started_ms() -> datetime:
+    """Get when the current request started, to the millisecond.
+
+    Returns:
+        The time the request started (cf. `request_started()`), rounded down
+        to the millisecond, the precision of the times MongoDB stores; a time
+        stored in the same millisecond counts as later, on the safe side.
+    """
+    started = request_started()
+    return started.replace(microsecond=started.microsecond // 1000 * 1000)
+
+
 def check_started_after(object_id: str, stored: dict[str, Any]) -> None:
     """Check that an object was stored before the current request started.
 
     Otherwise, the request was authorized for an object deleted meanwhile,
-    not for the one registered again with the identifier. Objects stored
-    without the time they were registered (before it was stored) count as
-    older than any request.
+    not for the one registered again with the identifier. Objects registered
+    in the millisecond the request started count as later (cf.
+    `_started_ms()`). Objects stored without the time they were registered
+    (before it was stored) count as older than any request.
 
     Args:
         object_id: Object identifier.
@@ -326,7 +436,7 @@ def check_started_after(object_id: str, stored: dict[str, Any]) -> None:
     # MongoDB returns times without time zone, in UTC
     if created.tzinfo is None:
         created = created.replace(tzinfo=UTC)
-    if created > request_started():
+    if created >= _started_ms():
         logger.info(
             "Request on object '%s' refused: the object was registered again "
             "after the request started.",
