@@ -5,6 +5,13 @@ repository's default branch, newest first.
 
 ## Reserved identifiers
 
+!!! warning "Breaking changes"
+    `PUT /objects/{object_id}` on the identifier of a deleted object gets
+    `403` unless the user owned the object or is an admin. Deleting an
+    object keeps its owner roles. Deleting objects and access methods, and
+    the role endpoints, get `409` if the object was registered again after
+    the request started.
+
 Deleting an object reserves its identifier for its last owners and admins
 (#154; see [Deleted identifiers](access-control.md#deleted-identifiers)):
 others get `403 Forbidden` when they register it again. Check deployments
@@ -17,8 +24,9 @@ and clients:
   each and deleting it, which reserves it for the admin.
 - **New collection:** the reservations are stored in the collection
   `deleted_objects` of the database `drsStore`, whose unique index the app
-  creates when it starts. Overlays that give `db.dbs.drsStore.collections`
-  must add it.
+  creates when it starts; overlays need no change, as FOCA merges them
+  into the base config. Back it up with the rest of the database: losing
+  it releases all reservations.
 - **Owner roles stay after deletion:** the roles of the owners of a deleted
   object stay in the collection `policy_rules`, as the record of whom its
   identifier is reserved for; admins see them with FOCA's permissions API.
@@ -43,6 +51,11 @@ and clients:
     ```javascript
     db.getSiblingDB("drsStore").deleted_objects.drop()
     ```
+
+    The owner roles of deleted identifiers (user identifiers among them)
+    stay in `policy_rules`; remove those of identifiers that hold no object
+    with FOCA's permissions API (`/admin/access-control/`), the role rules
+    on `/ga4gh/drs/v1/objects/<object_id>`.
 
 ## Owners of objects
 

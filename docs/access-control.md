@@ -93,8 +93,9 @@ Registry](https://cloud-registry.readthedocs.io/en/latest/access-control/#roles-
 
 - Any authenticated user can register an object (`POST /objects/register`,
   or `PUT /objects/{object_id}` with the identifier of no object, unless
-  it is [reserved](#deleted-identifiers)) and becomes its **owner**. Identifiers of new objects must not contain commas
-  or line breaks (`400 Bad Request`), as roles can't be stored for them.
+  it is [reserved](#deleted-identifiers)) and becomes its **owner**.
+  Identifiers of new objects must not contain commas or line breaks (`400
+  Bad Request`), as roles can't be stored for them.
 - Owners can replace (`PUT`) and delete (`DELETE`) their objects, delete
   their access methods (`DELETE /objects/{object_id}/access/{access_id}`),
   and grant other users the roles `owner` or `maintainer` on them, by
@@ -117,8 +118,10 @@ Registry](https://cloud-registry.readthedocs.io/en/latest/access-control/#roles-
   object, as `{"subject_type": "user", "subject": <user-id>, "role":
   <role>}` (and `"subject_type": "group"` for [groups](#roles-of-groups),
   `"subject_type": "client"` for service clients, see below), and `DELETE
-  /objects/<object_id>/permissions/users/<user-id>` revokes them. The last owner of an object can't be removed or downgraded (`409
-  Conflict`); delete the object instead.
+  /objects/<object_id>/permissions/users/<user-id>` revokes them. The
+  last owner of an object can't be removed or downgraded (`409
+  Conflict`); delete the object instead, which keeps the owner roles as
+  the [reservation](#deleted-identifiers) of its identifier.
 - **Maintainers** can delete access methods, but not replace or delete the
   object, or change its roles. DRS-Filer has no endpoints to add or replace
   single access methods: they change with the whole object (`PUT`), which
@@ -133,7 +136,9 @@ client, or by the user it names if it may act for users
 (`on_behalf_of`, see FOCA's [service
 clients](https://foca.readthedocs.io/en/latest/access-control/)). The
 API has no endpoints for roles of clients: a client's owner role can't be
-revoked or changed, only the object deleted; and if the client is removed
+revoked or changed, only the object deleted (the role then stays as the
+[reservation](#deleted-identifiers) of its identifier, until the client
+registers it again or an admin clears it); and if the client is removed
 from `security.auth.service_clients`, its role no longer applies, and the
 objects that only it owns can then only be changed by admins. Have
 clients grant an owner to a user or group after registering, or act for
@@ -168,8 +173,13 @@ In detail:
   editors of the [example below](#admins)) allow them to register reserved
   identifiers again too.
 - Without authentication, identifiers are reserved, but anybody can
-  register them again; if authentication is enabled later, those reserved
-  then are admins'.
+  register them again. If authentication is enabled later, those of
+  objects without owners (for example registered without authentication)
+  are admins'; the others stay reserved for their last owners.
+- One request at a time registers a reserved identifier again: a former
+  owner doing so while another one does gets `403`, and the other's new
+  object keeps its owner. A claim of a request that stopped midway (for
+  example a pod killed) expires after 5 minutes.
 - Identifiers of objects deleted before the reservations were introduced
   aren't reserved (see the [upgrade
   guide](upgrading.md#reserved-identifiers)).
@@ -185,7 +195,13 @@ synchronized clocks (as Kubernetes nodes usually have, for example with
 NTP); a request that starts within the clock difference between two pods
 of the deletion and the new registration isn't caught. Deleting an object
 doesn't revoke any roles after the deletion, so it never touches the roles
-of an object registered again meanwhile.
+of an object registered again meanwhile, and a deletion that finds its
+object registered again changes nothing (`404`); FOCA can't tie role
+changes to an object, so only a new registration within microseconds of
+that check would lose its maintainers. If the database fails while an
+object is deleted, after its identifier was reserved, the object stays
+without its maintainers, with a reservation that applies once it is
+deleted.
 
 The owner roles left on a reserved identifier name users (their
 identifiers), groups and service clients. The API never serves them (the

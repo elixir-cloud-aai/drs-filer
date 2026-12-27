@@ -196,7 +196,8 @@ paths:
         authenticated user, by default) may register an object with the
         identifier of no object, and become its owner; only owners of the
         object and admins may replace it. The identifier of a deleted object
-        is reserved: only its last owners and admins may register it again,
+        is reserved: only its last owners and admins (and users whom the
+        policies allow to replace objects of others) may register it again,
         and own the new object alone; others get `403`, as for an
         identifier in use. Identifiers of new objects must not contain
         commas or line breaks.
