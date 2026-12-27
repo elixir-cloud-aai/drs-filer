@@ -1,0 +1,626 @@
+"""App tests of reserved identifiers: deleted objects keep their identifier.
+
+Deleting an object reserves its identifier for its last owners (users,
+groups and service clients that own it when it is deleted) and admins, so
+that nobody else can register other data under it; requests authorized for
+the deleted object don't act on an object registered again with the
+identifier (see "Deleted identifiers" in `docs/access-control.md`).
+"""
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from flask.testing import FlaskClient
+from foca.security.access_control import enforcement
+from pymongo import MongoClient
+from pymongo.collection import Collection
+import pytest
+import yaml
+
+from drs_filer.app import create_app
+from drs_filer.ga4gh.drs import permissions, server
+from drs_filer.ga4gh.drs.endpoints import register_objects
+from drs_filer.utils import DB
+from tests.api.test_auth import NOAUTH_OVERLAY, _docs_example
+from tests.api.test_ownership import (
+    OBJECTS,
+    STRANGER,
+    _access_ids,
+    _grant,
+    _owner,
+    _roles,
+    _service_client_app,
+    _user_path,
+)
+from tests.conftest import (
+    ADMIN,
+    COLLEAGUE,
+    EDITOR,
+    USER,
+    USERS_GROUP,
+    make_headers,
+    namespaced,
+)
+from tests.mock_data import body, drs_object
+
+OBJECT_ID = "newobject"
+PATH = f"{OBJECTS}/{OBJECT_ID}"
+
+
+def _reservations(mongo_client: MongoClient[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Get the stored reservations, without their database identifiers.
+
+    Args:
+        mongo_client: MongoDB client.
+
+    Returns:
+        Reservations.
+    """
+    collection = mongo_client[DB][permissions.RESERVATIONS]
+    return list(collection.find({}, {"_id": False}))
+
+
+def _put(client: FlaskClient, user: str, **fields: Any) -> Any:
+    """Register or replace the object `OBJECT_ID`.
+
+    Args:
+        client: Test client.
+        user: User registering the object.
+        **fields: Fields of the object to set.
+
+    Returns:
+        Response.
+    """
+    return client.put(PATH, json={**drs_object(), **fields}, headers=make_headers(user))
+
+
+def _put_and_delete(client: FlaskClient, user: str = USER) -> None:
+    """Register the object `OBJECT_ID` and delete it again.
+
+    Args:
+        client: Test client.
+        user: User registering and deleting the object.
+    """
+    assert _put(client, user).status_code == 200
+    assert client.delete(PATH, headers=make_headers(user)).status_code == 200
+
+
+def test_deleted_id_reserved(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    mongo_client: MongoClient[dict[str, Any]],
+) -> None:
+    """Others can't register a deleted identifier; its owner can.
+
+    They get the same answer as for an identifier in use. The deleted
+    object isn't found, nor are its roles; the reservation holds the
+    identifier and the time of the deletion only. The owner registering it
+    again owns the new object alone.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        mongo_client: MongoDB client.
+    """
+    assert _put(client, USER).status_code == 200
+    in_use = _put(client, STRANGER)
+    assert in_use.status_code == 403
+    before = datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=1)
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 200
+    reservations = _reservations(mongo_client)
+    assert [set(reservation) for reservation in reservations] == [{"id", "deleted_at"}]
+    assert reservations[0]["id"] == OBJECT_ID
+    assert reservations[0]["deleted_at"] > before
+    response = _put(client, STRANGER)
+    assert response.status_code == 403
+    assert body(response) == body(in_use)
+    assert client.get(PATH, headers=make_headers(USER)).status_code == 404
+    assert client.get(PATH, headers=make_headers(STRANGER)).status_code == 404
+    for user in (USER, ADMIN):
+        assert _roles(client, OBJECT_ID, by=user).status_code == 404
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 404
+    assert objects.count_documents({}) == 0
+    response = _put(client, USER, name="again")
+    assert response.status_code == 200, body(response)
+    assert body(_roles(client, OBJECT_ID)) == _owner(USER)
+    assert _reservations(mongo_client) == []
+    stored = objects.find_one({"id": OBJECT_ID})
+    assert stored is not None
+    assert stored["name"] == "again"
+
+
+def test_admin_reuses(
+    client: FlaskClient, mongo_client: MongoClient[dict[str, Any]]
+) -> None:
+    """Admins may register a deleted identifier of others, and own it then.
+
+    Args:
+        client: Test client.
+        mongo_client: MongoDB client.
+    """
+    _put_and_delete(client)
+    assert _put(client, ADMIN).status_code == 200
+    assert body(_roles(client, OBJECT_ID)) == _owner(ADMIN)
+    assert _reservations(mongo_client) == []
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 403
+
+
+def test_all_last_owners_reuse(client: FlaskClient) -> None:
+    """Any of the owners at the time of deletion may register it again.
+
+    Groups count as owners. Maintainers lose their role with the deletion;
+    the owner registering the identifier again owns the new object alone,
+    so the other former owners lose their claim.
+
+    Args:
+        client: Test client.
+    """
+    assert _put(client, USER).status_code == 200
+    assert _grant(client, OBJECT_ID, COLLEAGUE, "owner").status_code == 200
+    assert _grant(client, OBJECT_ID, STRANGER, "maintainer").status_code == 200
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 200
+    assert _put(client, STRANGER).status_code == 403
+    assert _put(client, COLLEAGUE).status_code == 200
+    assert body(_roles(client, OBJECT_ID)) == _owner(COLLEAGUE)
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 403
+
+
+def test_group_owner_reuses(client: FlaskClient) -> None:
+    """Members of a group owning a deleted object may register it again.
+
+    Args:
+        client: Test client.
+    """
+    assert _put(client, USER).status_code == 200
+    response = _grant(client, OBJECT_ID, USERS_GROUP, "owner", group=True)
+    assert response.status_code == 200
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 200
+    assert _put(client, STRANGER).status_code == 403
+    assert _put(client, COLLEAGUE).status_code == 200
+    assert body(_roles(client, OBJECT_ID)) == _owner(COLLEAGUE)
+
+
+def test_service_client_reuses(
+    mongo_client: MongoClient[dict[str, Any]], overlay: Path
+) -> None:
+    """A service client owning a deleted object may register it again.
+
+    Args:
+        mongo_client: MongoDB client.
+        overlay: Config overlay.
+    """
+    client = _service_client_app(overlay)
+    headers = make_headers("svc", claims={"client_id": "svc"})
+    response = client.put(PATH, json=drs_object(), headers=headers)
+    assert response.status_code == 200, body(response)
+    assert client.delete(PATH, headers=headers).status_code == 200
+    assert _put(client, USER).status_code == 403
+    response = client.put(PATH, json=drs_object(), headers=headers)
+    assert response.status_code == 200, body(response)
+    assert body(_roles(client, OBJECT_ID)) == [
+        {"subject_type": "client", "subject": "svc", "role": "owner"}
+    ]
+
+
+def test_maintainer_cant_reuse(client: FlaskClient) -> None:
+    """Maintainers of a deleted object may not register it again.
+
+    Args:
+        client: Test client.
+    """
+    assert _put(client, USER).status_code == 200
+    assert _grant(client, OBJECT_ID, COLLEAGUE, "maintainer").status_code == 200
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 200
+    assert _put(client, COLLEAGUE).status_code == 403
+
+
+def test_ownerless_deleted_admins_only(
+    client: FlaskClient, objects: Collection[dict[str, Any]]
+) -> None:
+    """Deleted objects without owners (registered before) are admins' only.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+    """
+    objects.insert_one({**drs_object(), "id": OBJECT_ID})
+    assert client.delete(PATH, headers=make_headers(ADMIN)).status_code == 200
+    for user in (USER, STRANGER):
+        assert _put(client, user).status_code == 403
+    assert _put(client, ADMIN).status_code == 200
+    assert body(_roles(client, OBJECT_ID)) == _owner(ADMIN)
+
+
+def test_editors_reuse(
+    mongo_client: MongoClient[dict[str, Any]], overlay: Path
+) -> None:
+    """Rules that allow replacing objects of others allow reusing them too.
+
+    As for editors of the documented example, who replace and delete any
+    object.
+
+    Args:
+        mongo_client: MongoDB client.
+        overlay: Config overlay.
+    """
+    overlay.write_text(yaml.safe_dump(_docs_example("editors.yaml")))
+    editors_client = create_app().app.test_client()
+    _put_and_delete(editors_client)
+    assert _put(editors_client, STRANGER).status_code == 403
+    assert _put(editors_client, EDITOR).status_code == 200
+
+
+def test_post_skips_reserved_ids(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Generated identifiers that are reserved are skipped.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        monkeypatch: Patch of the identifier generation.
+    """
+    _put_and_delete(client)
+    ids = iter([OBJECT_ID, "fresh"])
+    monkeypatch.setattr(register_objects, "generate_id", lambda **_: next(ids))
+    response = client.post(
+        f"{OBJECTS}/register", json=drs_object(), headers=make_headers(STRANGER)
+    )
+    assert response.status_code == 200, body(response)
+    assert body(response) == "fresh"
+    assert [obj["id"] for obj in objects.find()] == ["fresh"]
+
+
+def test_without_authentication(
+    mongo_client: MongoClient[dict[str, Any]],
+    overlay: Path,
+    objects: Collection[dict[str, Any]],
+) -> None:
+    """Without authentication, deleted identifiers are reserved but reusable.
+
+    As anybody may do anything then; a deployment enabling authentication
+    later finds them reserved for admins.
+
+    Args:
+        mongo_client: MongoDB client.
+        overlay: Config overlay.
+        objects: Collection `objects`.
+    """
+    overlay.write_text(NOAUTH_OVERLAY.read_text())
+    noauth = create_app().app.test_client()
+    assert noauth.put(PATH, json=drs_object()).status_code == 200
+    assert noauth.delete(PATH).status_code == 200
+    assert [r["id"] for r in _reservations(mongo_client)] == [OBJECT_ID]
+    assert noauth.put(PATH, json=drs_object()).status_code == 200
+    assert _reservations(mongo_client) == []
+    assert objects.count_documents({"id": OBJECT_ID}) == 1
+
+
+def test_reuse_fails(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If storing the object fails, the identifier stays reserved for its owners.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        monkeypatch: Patch of the registration of objects.
+    """
+    assert _put(client, USER).status_code == 200
+    assert _grant(client, OBJECT_ID, COLLEAGUE, "owner").status_code == 200
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 200
+    register = server.register_object
+
+    def fail(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("Database down")
+
+    monkeypatch.setattr(server, "register_object", fail)
+    assert _put(client, USER).status_code == 500
+    monkeypatch.setattr(server, "register_object", register)
+    assert objects.count_documents({}) == 0
+    assert _put(client, STRANGER).status_code == 403
+    assert _put(client, COLLEAGUE).status_code == 200
+
+
+def test_reuse_lost_to_another_owner(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An owner registering the identifier first wins; the other gets `403`.
+
+    The roles of the deleted object aren't restored on the winner's object.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        mongo_client: MongoDB client.
+        monkeypatch: Patch of the registration of objects.
+    """
+    assert _put(client, USER).status_code == 200
+    assert _grant(client, OBJECT_ID, COLLEAGUE, "owner").status_code == 200
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 200
+    register = server.register_object
+
+    def register_first(*args: Any, **kwargs: Any) -> Any:
+        objects.insert_one({**drs_object(), "id": OBJECT_ID, "name": "other"})
+        return register(*args, **kwargs)
+
+    monkeypatch.setattr(server, "register_object", register_first)
+    assert _put(client, USER).status_code == 403
+    assert body(_roles(client, OBJECT_ID)) == []
+    assert [r["id"] for r in _reservations(mongo_client)] == [OBJECT_ID]
+
+
+def test_reserved_before_deleted(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The identifier is reserved before the object is deleted.
+
+    So that no request finds neither the object nor the reservation.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        mongo_client: MongoDB client.
+        monkeypatch: Patch of the deletion of the stored object.
+    """
+    assert _put(client, USER).status_code == 200
+    delete_stored = server._delete_stored
+    seen: list[list[dict[str, Any]]] = []
+
+    def check_reserved(stored_id: Any) -> bool:
+        seen.append(_reservations(mongo_client))
+        return delete_stored(stored_id)
+
+    monkeypatch.setattr(server, "_delete_stored", check_reserved)
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 200
+    assert [[r["id"] for r in reservations] for reservations in seen] == [[OBJECT_ID]]
+    assert objects.count_documents({}) == 0
+
+
+def _reregister(
+    objects: Collection[dict[str, Any]], user: str, client: FlaskClient
+) -> None:
+    """Delete the object `OBJECT_ID` and register it again, as the given user.
+
+    The user grants `STRANGER` the role `maintainer` on the new object.
+
+    Args:
+        objects: Collection `objects`.
+        user: Owner deleting the object and registering it again.
+        client: Test client.
+    """
+    assert client.delete(PATH, headers=make_headers(user)).status_code == 200
+    assert _put(client, user, name="successor").status_code == 200
+    stored = objects.find_one({"id": OBJECT_ID})
+    assert stored is not None
+    assert stored["name"] == "successor"
+    assert _grant(client, OBJECT_ID, STRANGER, "maintainer").status_code == 200
+
+
+def _successor_roles() -> list[dict[str, str]]:
+    """Get the roles of the object registered again (cf. `_reregister()`).
+
+    Returns:
+        The roles, as listed.
+    """
+    return [
+        *_owner(USER),
+        {"subject_type": "user", "subject": namespaced(STRANGER), "role": "maintainer"},
+    ]
+
+
+def _stale_requests(access_id: str) -> dict[str, tuple[str, str, Any]]:
+    """Get the requests that may act on an object, by name.
+
+    Args:
+        access_id: Identifier of an access method of the object.
+
+    Returns:
+        Method, path and body of each request.
+    """
+    return {
+        "delete object": ("DELETE", PATH, None),
+        "delete access method": ("DELETE", f"{PATH}/access/{access_id}", None),
+        "list roles": ("GET", f"{PATH}/permissions", None),
+        "grant role": ("PUT", _user_path(OBJECT_ID, ADMIN), {"role": "maintainer"}),
+        "revoke role": ("DELETE", _user_path(OBJECT_ID, STRANGER), None),
+    }
+
+
+@pytest.mark.parametrize("request_name", list(_stale_requests("x")))
+@pytest.mark.parametrize("user", [USER, COLLEAGUE, ADMIN])
+def test_stale_requests_conflict(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    request_name: str,
+    user: str,
+) -> None:
+    """Requests authorized for a deleted object don't act on its successor.
+
+    A request that started (and was authorized) before the deletion, but
+    reaches the database after the object was registered again with the
+    identifier, gets `409`, also for the owner who registered it again and
+    for admins; the successor keeps its data and its owner.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        monkeypatch: Patch of the start and the authorization of the stale
+            request.
+        request_name: Request to make (cf. `_stale_requests()`).
+        user: User making the stale request: the owner registering the
+            identifier again, another former owner, or an admin.
+    """
+    assert _put(client, USER).status_code == 200
+    assert _grant(client, OBJECT_ID, COLLEAGUE, "owner").status_code == 200
+    started = datetime.now(UTC) - timedelta(seconds=1)
+    _reregister(objects, USER, client)
+    successor = objects.find_one({"id": OBJECT_ID})
+    assert successor is not None
+    method, path, request_body = _stale_requests(_access_ids(objects, OBJECT_ID)[0])[
+        request_name
+    ]
+    # The request started before the deletion, and was authorized then
+    monkeypatch.setattr(permissions, "request_started", lambda: started)
+    monkeypatch.setattr(enforcement, "is_permitted", lambda *_, **__: True)
+    response = client.open(
+        path, method=method, json=request_body, headers=make_headers(user)
+    )
+    assert response.status_code == 409, body(response)
+    monkeypatch.undo()
+    assert objects.find_one({"id": OBJECT_ID}) == successor
+    assert body(_roles(client, OBJECT_ID)) == _successor_roles()
+
+
+@pytest.mark.parametrize("request_name", list(_stale_requests("x")))
+def test_former_owner_no_access(
+    client: FlaskClient, objects: Collection[dict[str, Any]], request_name: str
+) -> None:
+    """Former owners have no role on an object registered again by another.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        request_name: Request to make (cf. `_stale_requests()`).
+    """
+    assert _put(client, USER).status_code == 200
+    assert _grant(client, OBJECT_ID, COLLEAGUE, "owner").status_code == 200
+    _reregister(objects, USER, client)
+    method, path, request_body = _stale_requests(_access_ids(objects, OBJECT_ID)[0])[
+        request_name
+    ]
+    response = client.open(
+        path, method=method, json=request_body, headers=make_headers(COLLEAGUE)
+    )
+    assert response.status_code == 403, body(response)
+    assert body(_roles(client, OBJECT_ID)) == _successor_roles()
+
+
+def test_grant_while_registered_again(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A role granted while the object is deleted and registered again is revoked.
+
+    The grant was checked against the deleted object: it gets `404`, and the
+    successor keeps only its owner.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        monkeypatch: Patch of FOCA's controller granting roles.
+    """
+    assert _put(client, USER).status_code == 200
+    put_user_role = permissions.ownership_server.putUserRole
+
+    def reregister_first(**kwargs: Any) -> Any:
+        objects.delete_one({"id": OBJECT_ID})
+        objects.insert_one({**drs_object(), "id": OBJECT_ID, "name": "successor"})
+        return put_user_role(**kwargs)
+
+    monkeypatch.setattr(permissions.ownership_server, "putUserRole", reregister_first)
+    response = _grant(client, OBJECT_ID, STRANGER, "owner")
+    assert response.status_code == 404, body(response)
+    monkeypatch.undo()
+    assert body(_roles(client, OBJECT_ID)) == _owner(USER)
+
+
+def test_deletion_keeps_successor_roles(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deleting an object doesn't revoke the roles of its successor.
+
+    Also if the identifier is registered again right after the deletion,
+    before the deleting request ends.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        monkeypatch: Patch of the deletion of the stored object.
+    """
+    assert _put(client, USER).status_code == 200
+    delete_stored = server._delete_stored
+    successor = client.application.test_client()
+
+    def reregister_after(stored_id: Any) -> bool:
+        deleted = delete_stored(stored_id)
+        monkeypatch.setattr(server, "_delete_stored", delete_stored)
+        assert _put(successor, ADMIN, name="successor").status_code == 200
+        return deleted
+
+    monkeypatch.setattr(server, "_delete_stored", reregister_after)
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 200
+    stored = objects.find_one({"id": OBJECT_ID})
+    assert stored is not None
+    assert stored["name"] == "successor"
+    assert body(_roles(client, OBJECT_ID)) == _owner(ADMIN)
+
+
+def test_stale_request_without_created_at(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Objects stored without a creation time count as older than any request.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        monkeypatch: Patch of the start of the request.
+    """
+    objects.insert_one({**drs_object(), "id": OBJECT_ID})
+    started = datetime.now(UTC) - timedelta(days=1)
+    monkeypatch.setattr(permissions, "request_started", lambda: started)
+    assert client.delete(PATH, headers=make_headers(ADMIN)).status_code == 200
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["deleted", "registered again"])
+def test_delete_access_method_deleted_meanwhile(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    again: bool,
+) -> None:
+    """An access method of an object deleted meanwhile is not found.
+
+    Nor is it deleted from an object registered again with the identifier.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        monkeypatch: Patch of the lookup of the object.
+        again: Whether the object is registered again after it is deleted.
+    """
+    assert _put(client, USER).status_code == 200
+    access_id = _access_ids(objects, OBJECT_ID)[0]
+    find_object = server.find_object
+    successors: list[dict[str, Any]] = []
+
+    def delete_after(object_id: str) -> dict[str, Any]:
+        stored = find_object(object_id)
+        objects.delete_one({"id": object_id})
+        if again:
+            successor = {**drs_object(), "id": object_id, "name": "other"}
+            objects.insert_one(successor)
+            successors.append(successor)
+        return stored
+
+    monkeypatch.setattr(server, "find_object", delete_after)
+    response = client.delete(f"{PATH}/access/{access_id}", headers=make_headers(USER))
+    assert response.status_code == 404, body(response)
+    assert list(objects.find()) == successors

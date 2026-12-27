@@ -19,6 +19,7 @@ from drs_filer.ga4gh.drs.endpoints.service_info import (
     SERVICE_TYPE,
     RegisterServiceInfo,
 )
+from drs_filer.ga4gh.drs.permissions import record_request_start
 
 # The package, with the base config and the API specifications
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -117,7 +118,9 @@ def create_app() -> App:
     is read from the patched specification, and logged
     (`access_urls_need_login()`, `object_reads_need_login()`). CORS
     preflight requests are answered before the API operations
-    (`answer_cors_preflight()`). The config is the
+    (`answer_cors_preflight()`). The time each request starts is recorded
+    before its policies are enforced (`record_request_start()`), so that
+    requests act only on objects stored before. The config is the
     package's `config.yaml`, with the overlays of `FOCA_CONFIG_OVERLAY`
     merged into it by FOCA, if any (separated by `:`, in order; relative
     paths of overlays are relative to the working directory). FOCA resolves
@@ -149,6 +152,7 @@ def create_app() -> App:
         object_reads_need_login()
         service_info = RegisterServiceInfo()
         service_info.set_service_info_from_config()
+    app.app.before_request(record_request_start)
     app.app.before_request(answer_cors_preflight)
     return app
 

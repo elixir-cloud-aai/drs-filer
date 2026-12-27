@@ -253,9 +253,10 @@ def test_DeleteObject(monkeypatch: pytest.MonkeyPatch) -> None:
     """DeleteObject should return the id of the deleted object.
 
     Roles on objects need an app with an API and access control, as in the
-    app tests (`tests/api/test_ownership.py`), so they aren't revoked here.
+    app tests (`tests/api/test_ownership.py`), so they aren't kept here,
+    nor is the identifier reserved (`tests/api/test_reserved_ids.py`).
     """
-    monkeypatch.setattr(server, "remove_roles", lambda object_id: None)
+    monkeypatch.setattr(server, "reserve", lambda object_id: None)
     app = Flask(__name__)
     app.config.foca = Config(db=MongoConfig(**MONGO_CONFIG), custom=CUSTOM_CONFIG)
     app.config.foca.db.dbs["drsStore"].collections[
@@ -472,9 +473,10 @@ def test_RegisterObject(monkeypatch: pytest.MonkeyPatch) -> None:
 
     Generated identifiers are checked against the resource paths of an app
     with an API, as in the app tests (`tests/api/test_ownership.py`), so not
-    here.
+    here, nor whether they are reserved (`tests/api/test_reserved_ids.py`).
     """
     monkeypatch.setattr(server, "is_usable_id", lambda object_id: True)
+    monkeypatch.setattr(server, "is_reserved", lambda object_id: False)
     app = Flask(__name__)
     app.config.foca = Config(db=MongoConfig(**MONGO_CONFIG), custom=CUSTOM_CONFIG)
     app.config.foca.db.dbs["drsStore"].collections[
@@ -490,9 +492,11 @@ def test_PutObject(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test for creating a new object with a user-supplied identifier.
 
     Identifiers are checked against the resource paths of an app with an
-    API, as in the app tests (`tests/api/test_ownership.py`), so not here.
+    API, as in the app tests (`tests/api/test_ownership.py`), so not here,
+    nor whether they are reserved (`tests/api/test_reserved_ids.py`).
     """
     monkeypatch.setattr(server, "is_usable_id", lambda object_id: True)
+    monkeypatch.setattr(server, "is_reserved", lambda object_id: False)
     app = Flask(__name__)
     app.config.foca = Config(db=MongoConfig(**MONGO_CONFIG), custom=CUSTOM_CONFIG)
     app.config.foca.db.dbs["drsStore"].collections[

@@ -45,7 +45,17 @@ from drs_filer.ga4gh.drs.endpoints.service_info import (
     drs_service_fields,
     invalidates_object_stats,
 )
-from drs_filer.ga4gh.drs.permissions import is_usable_id, own_object, remove_roles
+from drs_filer.ga4gh.drs.permissions import (
+    find_object,
+    is_reserved,
+    is_usable_id,
+    own_object,
+    release,
+    remove_roles,
+    reserve,
+    restore_roles,
+    take_roles,
+)
 from drs_filer.utils import get_collection, get_custom_config
 
 logger = logging.getLogger(__name__)
@@ -291,12 +301,15 @@ def PostServiceInfo() -> tuple[None, int, dict[str, Any]]:
 @log_traffic
 @invalidates_object_stats
 def DeleteObject(object_id: str) -> str:
-    """Delete DRS object, with the roles granted on it.
+    """Delete DRS object, and reserve its identifier for its owners.
 
-    The roles are revoked before the object is deleted, so that nobody can
-    act on it meanwhile, and again afterwards, as roles may have been granted
-    meanwhile. If deleting fails, the object is left without roles: admins
-    can still delete it, or grant it an owner.
+    The identifier is reserved before the object is deleted (cf.
+    `drs_filer.ga4gh.drs.permissions.reserve()`): the owner roles stay on
+    it, so that only the owners of the object, and admins, can register it
+    again; the other roles are revoked. No roles are revoked after the
+    deletion, so that those of an object registered again with the
+    identifier meanwhile stay. Only the object stored before the request
+    started is deleted.
 
     Args:
         object_id: Identifier of DRS object to be deleted.
@@ -307,18 +320,31 @@ def DeleteObject(object_id: str) -> str:
     Raises:
         drs_filer.errors.exceptions.ObjectNotFound: No object has the
             identifier (also if it was deleted meanwhile).
+        drs_filer.errors.exceptions.Conflict: The object was registered
+            (again) after the request started.
     """
-    db_collection = get_collection("objects")
-    stored = db_collection.find_one({"id": object_id}, {"_id": True})
-    if stored is None:
+    stored = find_object(object_id)
+    reserve(object_id)
+    if not _delete_stored(stored["_id"]):
         raise ObjectNotFound
-    remove_roles(object_id)
-    # Only the object checked, not one registered again with the identifier
-    deleted = db_collection.delete_one({"_id": stored["_id"]})
-    remove_roles(object_id)
-    if not deleted.deleted_count:
-        raise ObjectNotFound
+    logger.info(
+        "Object '%s' deleted by '%s'; its identifier is reserved.",
+        escape_log_value(object_id),
+        escape_log_value(get_current_subject()),
+    )
     return object_id
+
+
+def _delete_stored(stored_id: Any) -> bool:
+    """Delete a stored object by its database identifier.
+
+    Args:
+        stored_id: MongoDB identifier (`_id`) of the object.
+
+    Returns:
+        Whether the object was deleted (not deleted meanwhile).
+    """
+    return bool(get_collection("objects").delete_one({"_id": stored_id}).deleted_count)
 
 
 @log_traffic
@@ -343,15 +369,21 @@ def DeleteAccessMethod(object_id: str, access_id: str) -> str:
             no access method with another identifier.
         drs_filer.errors.exceptions.InternalServerError: If the access method
             could be deleted, but wasn't.
+        drs_filer.errors.exceptions.Conflict: The object was registered
+            (again) after the request started (cf.
+            `drs_filer.ga4gh.drs.permissions.find_object()`).
     """
     db_collection = get_collection("objects")
+    # Only the object stored before the request started, not one registered
+    # again with the identifier meanwhile
+    stored_id = find_object(object_id)["_id"]
 
     # One atomic update: the access method is removed only if the object
     # keeps an access method with another identifier, so that concurrent
     # deletions can't remove the last one
     del_access_methods = db_collection.update_one(
         filter={
-            "id": object_id,
+            "_id": stored_id,
             "access_methods.access_id": access_id,
             "access_methods": {"$elemMatch": {"access_id": {"$ne": access_id}}},
         },
@@ -366,7 +398,9 @@ def DeleteAccessMethod(object_id: str, access_id: str) -> str:
         return access_id
 
     # Nothing deleted: find out why, from the current state of the object
-    obj = _get_object(object_id)
+    obj = db_collection.find_one({"_id": stored_id})
+    if obj is None:
+        raise ObjectNotFound
     # Access methods are optional (e.g., for bundles), as in `GetAccessURL`
     access_ids = [m.get("access_id") for m in obj.get("access_methods", [])]
     if access_id not in access_ids:
@@ -408,23 +442,27 @@ def _owned(registration: Registration) -> str:
     return registration.id
 
 
-def _check_put(object_id: str, exists: bool) -> bool:
+def _check_put(object_id: str, exists: bool, reserved: bool = False) -> bool:
     """Check whether the current user may add or replace an object (`PUT`).
 
     `PUT /objects/{object_id}` adds objects with the identifier of no object,
     or replaces the stored one, and doesn't enforce policies itself
     (`x-foca-access-control: false`), as the policies of the paths of objects
     are for their owners: stored objects may be replaced by users whom the
-    policies allow the request (e.g., owners of the object, and admins); new
-    objects may be added only by users whom the policies allow to register
-    objects (`POST /objects/register`, e.g., any authenticated user), also
-    if a rule for the path of the object would allow the request (e.g., a
-    role left on the identifier). Without authentication (`disable_auth`),
-    the request is allowed.
+    policies allow the request (e.g., owners of the object, and admins), and
+    so may reserved identifiers of deleted objects be registered again,
+    with the owner roles left on them (cf.
+    `drs_filer.ga4gh.drs.permissions.reserve()`); other new objects may be
+    added only by users whom the policies allow to register objects
+    (`POST /objects/register`, e.g., any authenticated user), also if a rule
+    for the path of the object would allow the request. Without
+    authentication (`disable_auth`), the request is allowed.
 
     Args:
         object_id: Identifier of the object.
         exists: Whether the object is stored.
+        reserved: Whether the identifier of a deleted object is reserved
+            (only if the object isn't stored).
 
     Returns:
         Whether an object stored by another request after the lookup
@@ -437,7 +475,7 @@ def _check_put(object_id: str, exists: bool) -> bool:
 
     Raises:
         Forbidden: The user may not replace the stored object, or may not
-            add a new one.
+            add a new one (or register a reserved identifier again).
     """
     # Only requests without authentication have no token
     if not get_current_claims():
@@ -445,6 +483,9 @@ def _check_put(object_id: str, exists: bool) -> bool:
     if exists:
         if is_permitted():
             return True
+    elif reserved:
+        if is_permitted():
+            return False
     elif is_permitted_for(get_resource_path("objects", "register"), "POST"):
         return False
     logger.info(
@@ -468,7 +509,9 @@ def RegisterObject() -> str:
         Identifier of the registered object, generated by the app.
     """
     registration = register_object(
-        data=_request_body(), created_by=get_current_subject(), usable=is_usable_id
+        data=_request_body(),
+        created_by=get_current_subject(),
+        usable=lambda object_id: is_usable_id(object_id) and not is_reserved(object_id),
     )
     return _owned(registration)
 
@@ -569,8 +612,10 @@ def PutObject(object_id: str) -> str:
     Users who may register objects (`POST /objects/register`; by default,
     any authenticated user) may add an object with the identifier of no
     object, and become its owner; only those that the policies allow
-    (owners of the object and admins, by default) may replace it (cf.
-    `_check_put()`).
+    (owners of the object and admins, by default) may replace it, or
+    register the reserved identifier of a deleted object again, as its
+    last owners and admins (cf. `_check_put()`); they own the new object
+    alone.
 
     Args:
         object_id: Identifier of DRS object to be created/updated.
@@ -588,19 +633,37 @@ def PutObject(object_id: str) -> str:
     """
     stored = get_collection("objects").find_one({"id": object_id}, {"_id": True})
     exists = stored is not None
-    allow_replace = _check_put(object_id, exists)
+    # Looked up after the object: deleting an object reserves the identifier
+    # first, so that one of them is found
+    reserved = not exists and is_reserved(object_id)
+    allow_replace = _check_put(object_id, exists, reserved)
     if not exists and not is_usable_id(object_id):
         logger.info(
             "Object '%s' not added: unusable identifier.", escape_log_value(object_id)
         )
         raise UnusableObjectId
-    # Only the object checked may be replaced, not one registered again with
-    # the identifier meanwhile
-    registration = register_object(
-        data=_request_body(),
-        object_id=object_id,
-        created_by=get_current_subject(),
-        stored_id=stored["_id"] if stored is not None else None,
-        allow_replace=allow_replace,
-    )
-    return _owned(registration)
+    # The former owners lose their roles before the object is stored, so
+    # that they have none on it; the reservation stays until it is owned, so
+    # that others can't add the object meanwhile
+    roles = take_roles(object_id) if reserved else []
+    try:
+        # Only the object checked may be replaced, not one registered again
+        # with the identifier meanwhile
+        registration = register_object(
+            data=_request_body(),
+            object_id=object_id,
+            created_by=get_current_subject(),
+            stored_id=stored["_id"] if stored is not None else None,
+            allow_replace=allow_replace,
+        )
+    except Forbidden:
+        # Registered meanwhile (e.g., by another former owner): the roles
+        # aren't restored, as they would apply to that object
+        raise
+    except Exception:
+        restore_roles(object_id, roles)
+        raise
+    owned = _owned(registration)
+    if reserved:
+        release(object_id)
+    return owned

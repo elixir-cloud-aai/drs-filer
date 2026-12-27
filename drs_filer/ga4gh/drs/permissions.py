@@ -14,17 +14,33 @@ subjects with the role `admin` may do everything.
 The permission controllers are FOCA's ready-made ones
 (`foca.security.access_control.ownership_server`), with a check that the
 object exists, so that admins can grant the first owner of objects stored
-before objects had owners.
+before objects had owners, and that roles left on deleted objects aren't
+managed.
+
+Deleting an object reserves its identifier (`reserve()`): a record in the
+collection `RESERVATIONS` holds the identifier and the time of the deletion,
+and the owner roles of the object stay on its path, so that only its last
+owners (users, groups and service clients), and admins, can register the
+identifier again, as FOCA's enforcement of the policy for replacing objects
+decides (cf. `drs_filer.ga4gh.drs.server._check_put()`). Requests act only
+on objects stored before they started (`check_started_after()`), so that
+requests authorized for a deleted object don't act on one registered again
+with the identifier.
 """
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 import logging
 from typing import Any
 
+from flask import g
 from foca.security.access_control import (
+    ResourceRole,
     add_owner,
+    add_resource_role,
     get_current_claims,
     get_current_subject,
+    list_roles,
     ownership_server,
     remove_resource,
     remove_resource_role,
@@ -35,10 +51,17 @@ from foca.security.access_control.foca_casbin_adapter.casbin_rule import (
 from foca.utils.logging import escape_log_value
 from foca.utils.urls import get_resource_path
 
-from drs_filer.errors.exceptions import Forbidden
+from drs_filer.errors.exceptions import Conflict, Forbidden, ObjectNotFound
+from drs_filer.ga4gh.drs.endpoints.register_objects import CREATED_AT, now
 from drs_filer.utils import get_collection
 
 logger = logging.getLogger(__name__)
+
+# Collection of the identifiers of deleted objects, with the time of their
+# deletion (`reserve()`)
+RESERVATIONS = "deleted_objects"
+# Attribute of `flask.g` with the time a request started
+_STARTED = "drs_filer_request_started"
 
 
 def object_path(object_id: str) -> str:
@@ -76,16 +99,166 @@ def is_usable_id(object_id: str) -> bool:
     return True
 
 
-def object_exists(object_id: str) -> bool:
-    """Check whether an object exists.
+def is_reserved(object_id: str) -> bool:
+    """Check whether the identifier of a deleted object is reserved.
 
     Args:
         object_id: Object identifier.
 
     Returns:
-        Whether the object is stored.
+        Whether an object with the identifier was deleted (and its
+        identifier not registered again since).
     """
-    return get_collection("objects").count_documents({"id": object_id}, limit=1) > 0
+    reservations = get_collection(RESERVATIONS)
+    return reservations.count_documents({"id": object_id}, limit=1) > 0
+
+
+def reserve(object_id: str) -> None:
+    """Reserve the identifier of an object about to be deleted.
+
+    The owner roles of the object stay on its path, for its owners to
+    register the identifier again; the other roles (maintainers) are
+    revoked. Call this before deleting the object, so that requests find
+    either the object or the reservation.
+
+    Args:
+        object_id: Object identifier.
+    """
+    path = object_path(object_id)
+    for role in list_roles(path):
+        if role.role != "owner":
+            remove_resource_role(
+                subject=role.subject,
+                role=role.role,
+                resource=path,
+                subject_type=role.subject_type,
+            )
+    get_collection(RESERVATIONS).update_one(
+        {"id": object_id}, {"$set": {"deleted_at": now()}}, upsert=True
+    )
+
+
+def release(object_id: str) -> None:
+    """Release the reserved identifier of an object registered again.
+
+    Args:
+        object_id: Object identifier.
+    """
+    if get_collection(RESERVATIONS).delete_one({"id": object_id}).deleted_count:
+        logger.info(
+            "Reserved identifier '%s' registered again by '%s'.",
+            escape_log_value(object_id),
+            escape_log_value(get_current_subject()),
+        )
+
+
+def take_roles(object_id: str) -> list[ResourceRole]:
+    """Revoke the roles left on a reserved identifier, before it is reused.
+
+    So that the former owners have no role on the new object, not even
+    until its owner is granted (cf. `own_object()`).
+
+    Args:
+        object_id: Object identifier.
+
+    Returns:
+        The revoked roles, to restore if the new object can't be stored
+        (cf. `restore_roles()`).
+    """
+    path = object_path(object_id)
+    roles = list_roles(path)
+    remove_resource(path)
+    return roles
+
+
+def restore_roles(object_id: str, roles: list[ResourceRole]) -> None:
+    """Restore the roles left on a reserved identifier (cf. `take_roles()`).
+
+    Args:
+        object_id: Object identifier.
+        roles: Roles to restore.
+    """
+    path = object_path(object_id)
+    for role in roles:
+        add_resource_role(
+            subject=role.subject,
+            role=role.role,
+            resource=path,
+            subject_type=role.subject_type,
+        )
+
+
+def record_request_start() -> None:
+    """Record when a request started, before its policies are enforced.
+
+    Registered with `before_request`, so that the time precedes FOCA's
+    enforcement of the policies, which happens when the operation is called.
+    """
+    setattr(g, _STARTED, datetime.now(UTC))
+
+
+def request_started() -> datetime:
+    """Get when the current request started (cf. `record_request_start()`).
+
+    Returns:
+        Time the request started; the current time if it wasn't recorded
+        (outside requests of the app).
+    """
+    started: datetime = getattr(g, _STARTED, None) or datetime.now(UTC)
+    return started
+
+
+def check_started_after(object_id: str, stored: dict[str, Any]) -> None:
+    """Check that an object was stored before the current request started.
+
+    Otherwise, the request was authorized for an object deleted meanwhile,
+    not for the one registered again with the identifier. Objects stored
+    without the time they were registered (before it was stored) count as
+    older than any request.
+
+    Args:
+        object_id: Object identifier.
+        stored: The stored object, with the time it was registered.
+
+    Raises:
+        Conflict: The object was registered after the request started.
+    """
+    created = stored.get(CREATED_AT)
+    if created is None:
+        return
+    # MongoDB returns times without time zone, in UTC
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=UTC)
+    if created > request_started():
+        logger.info(
+            "Request on object '%s' refused: the object was registered again "
+            "after the request started.",
+            escape_log_value(object_id),
+        )
+        raise Conflict
+
+
+def find_object(object_id: str) -> dict[str, Any]:
+    """Find the stored object that the current request may act on.
+
+    Args:
+        object_id: Object identifier.
+
+    Returns:
+        Database identifier (`_id`) and time of registration of the object.
+
+    Raises:
+        ObjectNotFound: No object has the identifier.
+        Conflict: The object was registered after the request started (cf.
+            `check_started_after()`).
+    """
+    stored = get_collection("objects").find_one(
+        {"id": object_id}, {"_id": True, CREATED_AT: True}
+    )
+    if stored is None:
+        raise ObjectNotFound
+    check_started_after(object_id, stored)
+    return stored
 
 
 def own_object(object_id: str, stored_id: Any) -> None:
@@ -126,21 +299,27 @@ def own_object(object_id: str, stored_id: Any) -> None:
 
 
 def remove_roles(object_id: str) -> None:
-    """Revoke all roles granted on an object, e.g., when it is deleted.
+    """Revoke all roles granted on a new object whose registration failed.
 
     Args:
         object_id: Object identifier.
     """
-    if remove_resource(object_path(object_id)):
-        logger.info(
-            "All roles on object '%s' revoked by '%s'.",
-            escape_log_value(object_id),
-            escape_log_value(get_current_subject()),
-        )
+    remove_resource(object_path(object_id))
+    logger.warning(
+        "All roles on object '%s' revoked: its registration failed.",
+        escape_log_value(object_id),
+    )
 
 
 def _call(controller: Callable[..., Any], object_id: str, **kwargs: Any) -> Any:
     """Call a role controller of FOCA with the existence check of an object.
+
+    The request acts only on the object stored before it started, not on
+    one registered again with the identifier meanwhile (cf.
+    `find_object()`): FOCA's controllers revoke a role granted after that
+    object was deleted again, as the existence check is bound to its
+    database identifier (`_id`). Roles left on reserved identifiers (cf.
+    `reserve()`) aren't managed here.
 
     Args:
         controller: Controller of `foca.security.access_control.ownership_server`.
@@ -155,12 +334,19 @@ def _call(controller: Callable[..., Any], object_id: str, **kwargs: Any) -> Any:
         Forbidden: Authentication is disabled (`disable_auth`): roles can't be
             managed without users, and FOCA's controllers refuse requests on
             which policies aren't enforced.
+        ObjectNotFound: No object has the identifier.
+        Conflict: The object was registered after the request started.
     """
     # Only requests without authentication have no token
     if not get_current_claims():
         logger.info("Roles on objects not managed: authentication is disabled.")
         raise Forbidden
-    return controller(exists=lambda: object_exists(object_id), **kwargs)
+    stored_id = find_object(object_id)["_id"]
+    objects = get_collection("objects")
+    return controller(
+        exists=lambda: objects.count_documents({"_id": stored_id}, limit=1) > 0,
+        **kwargs,
+    )
 
 
 # GET /objects/{object_id}/permissions
