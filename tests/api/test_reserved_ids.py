@@ -1331,3 +1331,120 @@ def test_late_maintainer_cant_reuse(client: FlaskClient) -> None:
             resource=permissions.object_path(OBJECT_ID),
         )
     assert _put(client, COLLEAGUE).status_code == 403
+
+
+def test_claim_lost_before_roles_taken(
+    client: FlaskClient,
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A request that lost its claim before taking the roles touches none.
+
+    Args:
+        client: Test client.
+        mongo_client: MongoDB client.
+        monkeypatch: Patch of the claim of the identifier.
+    """
+    _reserved_by_two(client)
+    claim = server.claim
+
+    def lose_claim(object_id: str) -> permissions.Claim | None:
+        claimed = claim(object_id)
+        mongo_client[DB][permissions.RESERVATIONS].update_one(
+            {"id": object_id}, {"$unset": {"claim": ""}}
+        )
+        return claimed
+
+    monkeypatch.setattr(server, "claim", lose_claim)
+    assert _put(client, USER).status_code == 409
+    monkeypatch.undo()
+    assert _path_roles(client, OBJECT_ID) == {
+        ("user", namespaced(USER), "owner"),
+        ("user", namespaced(COLLEAGUE), "owner"),
+    }
+
+
+def test_recovery_claims_first(
+    client: FlaskClient,
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Restoring a stopped request's roles doesn't race with a reuse.
+
+    A former owner reusing the identifier while another request restores
+    the roles gets `403` (retry), and the restored roles don't land on a new
+    object.
+
+    Args:
+        client: Test client.
+        mongo_client: MongoDB client.
+        monkeypatch: Patch of the registration of objects and of the
+            existence check of the recovery.
+    """
+    _reserved_by_two(client)
+
+    def crash(*args: Any, **kwargs: Any) -> Any:
+        raise _Crash
+
+    monkeypatch.setattr(server, "register_object", crash)
+    with pytest.raises(_Crash):
+        _put(client, USER)
+    monkeypatch.undo()
+    _expire_claim(mongo_client)
+    object_exists = permissions.object_exists
+    nested = client.application.test_client()
+    statuses: list[int] = []
+
+    def reuse_meanwhile(object_id: str) -> bool:
+        monkeypatch.setattr(permissions, "object_exists", object_exists)
+        statuses.append(_put(nested, COLLEAGUE).status_code)
+        return object_exists(object_id)
+
+    monkeypatch.setattr(permissions, "object_exists", reuse_meanwhile)
+    assert _put(client, STRANGER).status_code == 403
+    monkeypatch.undo()
+    assert statuses == [403]
+    assert _path_roles(client, OBJECT_ID) == {
+        ("user", namespaced(USER), "owner"),
+        ("user", namespaced(COLLEAGUE), "owner"),
+    }
+    assert _put(client, COLLEAGUE).status_code == 200
+    assert body(_roles(client, OBJECT_ID)) == _owner(COLLEAGUE)
+
+
+def test_reuse_blocked_keeps_roles_for_recovery(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reuse blocked by another object keeps the roles for recovery.
+
+    As when a request that lost its claim stores its object late, and then
+    deletes it again: the former owners don't lose their claim.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        mongo_client: MongoDB client.
+        monkeypatch: Patch of the registration of objects.
+    """
+    _reserved_by_two(client)
+    register = server.register_object
+
+    def other_first(*args: Any, **kwargs: Any) -> Any:
+        objects.insert_one({**drs_object(), "id": OBJECT_ID, "name": "late"})
+        return register(*args, **kwargs)
+
+    monkeypatch.setattr(server, "register_object", other_first)
+    assert _put(client, COLLEAGUE).status_code == 403
+    monkeypatch.undo()
+    reservations = _reservations(mongo_client)
+    assert len(reservations[0]["roles"]) == 2
+    with client.application.app_context():
+        permissions.recover(OBJECT_ID)
+    assert _reservations(mongo_client)[0]["roles"] == reservations[0]["roles"]
+    objects.delete_one({"id": OBJECT_ID})
+    assert _put(client, STRANGER).status_code == 403
+    assert _put(client, COLLEAGUE).status_code == 200
+    assert body(_roles(client, OBJECT_ID)) == _owner(COLLEAGUE)

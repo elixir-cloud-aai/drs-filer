@@ -161,9 +161,10 @@ In detail:
 - The object is gone: `GET` answers `404 Not Found`, and so do the role
   endpoints (`/objects/{object_id}/permissions/...`), also for its owners.
 - Its maintainers lose their role; the owner roles stay on the identifier,
-  as the record of its last owners. Only owner roles count: a role
-  `maintainer` left on a reserved identifier (for example granted while
-  the object was deleted) doesn't allow registering it again. The
+  as the record of its last owners. With the default policies, only owner
+  roles count: a role `maintainer` left on a reserved identifier (for
+  example granted while the object was deleted) doesn't allow registering
+  it again, unless an overlay lets maintainers replace objects. The
   reservation itself (collection `deleted_objects`) holds the identifier,
   the time of the deletion (`deleted_at`) and a random generation, no
   other data of the object.
@@ -191,7 +192,10 @@ In detail:
   database) checks that it still holds its claim before it changes roles,
   and otherwise stops (`409`); FOCA's role writes can't be conditioned on
   the claim, so a claim that expires within microseconds of that check
-  isn't caught.
+  isn't caught. A request blocked by an object such a late request stored
+  keeps the roles with the reservation, which the next request restores
+  once that object is gone. While roles are restored, a former owner
+  registering the identifier gets `403`; retry it.
 - A new object whose identifier was reserved between its lookup and its
   insert (by a deletion of an object with it) is deleted again: `PUT` gets
   `403`, `POST` `409` (retry it).

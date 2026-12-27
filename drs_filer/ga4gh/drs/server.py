@@ -48,6 +48,7 @@ from drs_filer.ga4gh.drs.endpoints.service_info import (
     invalidates_object_stats,
 )
 from drs_filer.ga4gh.drs.permissions import (
+    abandon,
     claim,
     find_object,
     holds,
@@ -777,14 +778,17 @@ def _reuse(object_id: str) -> str:
             unclaim(object_id, claimed)
             return owned
     except Exception as error:
+        # Another object was stored meanwhile (FOCA's `Forbidden` of granting
+        # the owner is raised after the object was stored): the roles would
+        # apply to that object, so they stay with the claim, for recovery
+        # once no object exists (e.g., one of a request that lost its claim)
+        if registered is None and isinstance(error, Forbidden):
+            abandon(object_id, claimed)
+            raise
         try:
             # Not stored, or deleted again as it couldn't be owned: the
-            # identifier stays reserved for the former owners; but not if
-            # another request registered it, as the roles would apply to
-            # that object (FOCA's `Forbidden` of granting the owner is
-            # raised after the object was stored)
-            if registered is not None or not isinstance(error, Forbidden):
-                restore_roles(object_id, claimed, roles)
+            # identifier stays reserved for the former owners
+            restore_roles(object_id, claimed, roles)
         finally:
             unclaim(object_id, claimed)
         raise

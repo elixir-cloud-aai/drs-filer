@@ -150,10 +150,7 @@ def reserve(object_id: str, stored_id: Any) -> bool:
         return False
     get_collection(RESERVATIONS).update_one(
         {"id": object_id},
-        {
-            "$set": {"deleted_at": now(), "generation": uuid4().hex},
-            "$unset": {"roles": ""},
-        },
+        {"$set": {"deleted_at": now(), "generation": uuid4().hex}},
         upsert=True,
     )
     path = object_path(object_id)
@@ -238,33 +235,39 @@ def recover(object_id: str) -> None:
     reserved identifier again leaves its claim, with the roles of the former
     owners it took (cf. `take_roles()`). Once the claim has expired, and no
     object was registered, the roles are restored on the identifier, so that
-    the former owners can register it again, and the claim is removed.
+    the former owners can register it again, and the claim is removed. The
+    expired claim is taken over first, so that no other request claims the
+    identifier while the roles are restored; if an object exists, the claim
+    is left as it was (cf. `abandon()`).
 
     Args:
         object_id: Object identifier.
     """
     reservations = get_collection(RESERVATIONS)
-    stale = reservations.find_one(
+    token = uuid4().hex
+    stale = reservations.find_one_and_update(
         {
             "id": object_id,
             "claimed_at": {"$lt": now() - CLAIM_TIMEOUT},
             "roles": {"$exists": True},
-        }
+        },
+        {"$set": {"claim": token, "claimed_at": now()}},
     )
-    if stale is None or object_exists(object_id):
+    if stale is None:
+        return
+    claimed = Claim(token, stale.get("generation"), _stored_roles(stale))
+    if object_exists(object_id):
+        abandon(object_id, claimed)
         return
     path = object_path(object_id)
-    for role in _stored_roles(stale):
+    for role in claimed.roles:
         add_resource_role(
             subject=role.subject,
             role=role.role,
             resource=path,
             subject_type=role.subject_type,
         )
-    reservations.update_one(
-        {"id": object_id, "claim": stale["claim"]},
-        {"$unset": {"claim": "", "claimed_at": "", "roles": ""}},
-    )
+    unclaim(object_id, claimed)
     logger.warning(
         "Roles on reserved identifier '%s' restored: a request that registered "
         "it again stopped.",
@@ -302,6 +305,24 @@ def unclaim(object_id: str, claimed: Claim) -> None:
     get_collection(RESERVATIONS).update_one(
         {"id": object_id, "claim": claimed.token},
         {"$unset": {"claim": "", "claimed_at": "", "roles": ""}},
+    )
+
+
+def abandon(object_id: str, claimed: Claim) -> None:
+    """Give up a claim, but keep the roles stored with it, for recovery.
+
+    The claim counts as expired, so that the next request for the identifier
+    restores the roles once no object exists (cf. `recover()`). For a
+    request that couldn't store its object because another one was stored
+    meanwhile (e.g., by a request that lost its claim and deletes it again).
+
+    Args:
+        object_id: Object identifier.
+        claimed: The claim.
+    """
+    get_collection(RESERVATIONS).update_one(
+        {"id": object_id, "claim": claimed.token},
+        {"$set": {"claimed_at": datetime.fromtimestamp(0, UTC)}},
     )
 
 
