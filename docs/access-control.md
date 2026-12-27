@@ -92,8 +92,8 @@ and services in [Cloud
 Registry](https://cloud-registry.readthedocs.io/en/latest/access-control/#roles-on-services):
 
 - Any authenticated user can register an object (`POST /objects/register`,
-  or `PUT /objects/{object_id}` with the identifier of no object) and
-  becomes its **owner**. Identifiers of new objects must not contain commas
+  or `PUT /objects/{object_id}` with the identifier of no object, unless
+  it is [reserved](#deleted-identifiers)) and becomes its **owner**. Identifiers of new objects must not contain commas
   or line breaks (`400 Bad Request`), as roles can't be stored for them.
 - Owners can replace (`PUT`) and delete (`DELETE`) their objects, delete
   their access methods (`DELETE /objects/{object_id}/access/{access_id}`),
@@ -143,19 +143,75 @@ Roles on a bundle (an object with `contents`) apply to the bundle only, not
 to the objects it lists; listing an object in a bundle needs no role on it,
 as bundles only refer to objects.
 
-Deleting an object revokes all roles granted on it, so an object
-registered later with the same identifier belongs to whoever registers it.
+### Deleted identifiers
+
+Deleting an object reserves its identifier for its **last owners**: the
+users, groups and service clients that own it when it is deleted. Only
+they, and admins, can register an object with the identifier again (`PUT
+/objects/{object_id}`); everybody else gets `403 Forbidden`, the same
+answer as for an identifier in use, which doesn't say whose it is. So a
+DRS URI that others still hold can't point to data of somebody else later.
+In detail:
+
+- The object is gone: `GET` answers `404 Not Found`, and so do the role
+  endpoints (`/objects/{object_id}/permissions/...`), also for its owners.
+- Its maintainers lose their role; the owner roles stay on the identifier,
+  as the record of its last owners. The reservation itself (collection
+  `deleted_objects`) holds the identifier and the time of the deletion
+  (`deleted_at`), no other data of the object.
+- Whoever of them registers the identifier again owns the new object
+  alone: the other former owners lose their roles, and the reservation is
+  removed.
+- Objects without an owner (see below) are reserved for admins.
+- `POST /objects/register` never generates a reserved identifier.
+- Rules that allow users to replace objects of others (for example the
+  editors of the [example below](#admins)) allow them to register reserved
+  identifiers again too.
+- Without authentication, identifiers are reserved, but anybody can
+  register them again; if authentication is enabled later, those reserved
+  then are admins'.
+- Identifiers of objects deleted before the reservations were introduced
+  aren't reserved (see the [upgrade
+  guide](upgrading.md#reserved-identifiers)).
+
+Requests act only on the object stored when they started: if an object is
+deleted and registered again while a request authorized for it is still
+running (deleting the object or an access method, granting, revoking or
+listing roles), the request gets `409 Conflict` and doesn't touch the new
+object, also if it comes from the owner who registered it again or from an
+admin; retry it. The app compares the time the request started with the
+time the object was registered (`_createdAt`), so the pods of the app need
+synchronized clocks (as Kubernetes nodes usually have, for example with
+NTP); a request that starts within the clock difference between two pods
+of the deletion and the new registration isn't caught. Deleting an object
+doesn't revoke any roles after the deletion, so it never touches the roles
+of an object registered again meanwhile.
+
+The owner roles left on a reserved identifier name users (their
+identifiers), groups and service clients. The API never serves them (the
+role endpoints answer `404` for deleted objects); admins see them with
+FOCA's permissions API (`/admin/access-control/`). To release a
+reservation, for example when a user asks for their data to be deleted,
+an admin either registers the identifier again and deletes the new object
+(which keeps the identifier reserved for the admin, without the user's
+identifier), or removes both the reservation and the roles in the
+database: the document with the identifier in the collection
+`deleted_objects`, and the role rules on the object's path
+(`/ga4gh/drs/v1/objects/<object_id>`) with FOCA's permissions API (or in
+its collection of rules). After that, anybody can register the identifier.
 
 !!! warning
     Any authenticated user of a trusted issuer can register objects, under
-    any identifier not in use, also that of a deleted object, whose DRS URI
-    others may still hold; and nothing limits the number of objects and
-    roles a user creates. With identity providers whose users you don't all
-    trust (for example a broad community login), restrict registering to a
-    group: replace the rule `register-objects` (for example
-    `register-objects: [p, registrant, /ga4gh/drs/v1/objects/register,
-    POST]`, with a group mapped to `registrant`). Clients can tell a
+    any identifier not in use or reserved; and nothing limits the number of
+    objects and roles a user creates. With identity providers whose users
+    you don't all trust (for example a broad community login), restrict
+    registering to a group: replace the rule `register-objects` (for
+    example `register-objects: [p, registrant,
+    /ga4gh/drs/v1/objects/register, POST]`, with a group mapped to
+    `registrant`). Owners can replace their objects, and register their
+    deleted identifiers again, with other data: clients can tell a
     replaced object by its checksums.
+
 Who registered an object and when, and when it last changed (replaced, or an
 access method deleted), is stored with the object (internal fields
 `_createdBy`, `_createdAt` and `_updatedAt`, not served by the API);

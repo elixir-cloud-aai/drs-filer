@@ -3,6 +3,47 @@
 Changes that need action when upgrading from earlier versions of the
 repository's default branch, newest first.
 
+## Reserved identifiers
+
+Deleting an object reserves its identifier for its last owners and admins
+(#154; see [Deleted identifiers](access-control.md#deleted-identifiers)):
+others get `403 Forbidden` when they register it again. Check deployments
+and clients:
+
+- **Identifiers deleted before aren't reserved:** the earlier version
+  revoked all roles of a deleted object and kept no record of it, so
+  anybody can still register those identifiers. Admins who know such
+  identifiers can reserve them by registering a placeholder object under
+  each and deleting it, which reserves it for the admin.
+- **New collection:** the reservations are stored in the collection
+  `deleted_objects` of the database `drsStore`, whose unique index the app
+  creates when it starts. Overlays that give `db.dbs.drsStore.collections`
+  must add it.
+- **Owner roles stay after deletion:** the roles of the owners of a deleted
+  object stay in the collection `policy_rules`, as the record of whom its
+  identifier is reserved for; admins see them with FOCA's permissions API.
+  To release a reservation (for example on a user's request to delete
+  their data), see [Deleted identifiers](access-control.md#deleted-identifiers).
+- **New `409 Conflict` answers:** deleting an object or an access method,
+  and the role endpoints, answer `409` if the object was registered again
+  after the request started; retry the request. The pods of the app need
+  synchronized clocks for this check (see [Deleted
+  identifiers](access-control.md#deleted-identifiers)).
+- **Rolling updates:** pods of the earlier version still delete objects
+  without reserving their identifiers, and let anybody register reserved
+  ones, until they stop. To cover deletions during the upgrade, stop them
+  first, as in [Owners of objects](#owners-of-objects) (also required when
+  upgrading from a version before that one).
+- **Rolling back** to an earlier version: the earlier version ignores the
+  collection `deleted_objects` and the owner roles left on deleted
+  identifiers (registering one revokes them), so nothing has to be removed;
+  reservations then don't apply until the upgrade again. To remove them,
+  drop the collection, for example with `mongosh`:
+
+    ```javascript
+    db.getSiblingDB("drsStore").deleted_objects.drop()
+    ```
+
 ## Owners of objects
 
 !!! warning "Breaking changes"

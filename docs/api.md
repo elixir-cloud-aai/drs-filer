@@ -204,6 +204,12 @@ match the data.
 Deleting the last access method of an object fails with `409 Conflict`;
 delete the object instead.
 
+Deleting an object keeps its identifier reserved for the owners of the
+object and admins: others can't register it again (`403 Forbidden`), and a
+request that was authorized for the deleted object gets `409 Conflict` if
+the identifier was registered again meanwhile (see [Deleted
+identifiers](access-control.md#deleted-identifiers)).
+
 ## Service info
 
 `GET /service-info` serves the service info of the configuration (see
