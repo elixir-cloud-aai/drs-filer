@@ -195,12 +195,17 @@ paths:
         of that identifier. Users who may register objects (any
         authenticated user, by default) may register an object with the
         identifier of no object, and become its owner; only owners of the
-        object and admins may replace it. Identifiers of new objects must
-        not contain commas or line breaks.
+        object and admins may replace it. The identifier of a deleted object
+        is reserved: only its last owners and admins (and users whom the
+        policies allow to replace objects of others) may register it again,
+        and own the new object alone; others get `403`, as for an
+        identifier in use. Identifiers of new objects must not contain
+        commas or line breaks.
       operationId: PutObject
       # Not enforced by FOCA, as the policies of the paths of objects are
-      # for their owners: the controller checks them for stored objects, and
-      # the policies of `POST /objects/register` for new ones
+      # for their owners: the controller checks them for stored objects and
+      # reserved identifiers, and the policies of `POST /objects/register`
+      # for new ones
       # (`drs_filer.ga4gh.drs.server._check_put()`)
       x-foca-access-control: false
       security:
@@ -237,8 +242,9 @@ paths:
     delete:
       summary: Delete an object
       description: >-
-        Delete an object, and revoke all roles granted on it. Only for
-        owners of the object and admins.
+        Delete an object. Its identifier stays reserved for the owners of
+        the object, who keep their roles on it, and admins; other roles are
+        revoked. Only for owners of the object and admins.
       operationId: DeleteObject
       security:
         - BearerAuth: []
@@ -261,6 +267,8 @@ paths:
           $ref: "#/components/responses/403Forbidden"
         "404":
           $ref: "#/components/responses/404NotFoundDrsObject"
+        "409":
+          $ref: "#/components/responses/409RegisteredAgain"
         "500":
           $ref: "#/components/responses/500InternalServerError"
   /objects/{object_id}/access/{access_id}:
@@ -305,7 +313,9 @@ paths:
         "409":
           description: >-
             Refusing to delete the last remaining access method, i.e., the
-            object has no access method with another identifier.
+            object has no access method with another identifier; or the
+            object was registered again after the request started (cf.
+            `409RegisteredAgain`).
           content:
             application/problem+json:
               schema:
@@ -347,6 +357,8 @@ paths:
           $ref: "#/components/responses/403Forbidden"
         "404":
           $ref: "#/components/responses/404NotFoundRole"
+        "409":
+          $ref: "#/components/responses/409RegisteredAgain"
         "500":
           $ref: "#/components/responses/500InternalServerError"
   /objects/{object_id}/permissions/users/{userId}:
@@ -596,8 +608,9 @@ components:
     404NotFoundRole:
       description: >-
         The object wasn't found; for revocations, also if the subject has no
-        role on it. Only admins get it for objects that don't exist; other
-        users get `403`.
+        role on it. Only admins, and the last owners of a deleted object
+        (whose identifier is reserved for them), get it for objects that
+        don't exist; other users get `403`.
       content:
         application/problem+json:
           schema:
@@ -610,10 +623,20 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+    409RegisteredAgain:
+      description: >-
+        The object was registered (again, after it was deleted) after the
+        request started: the request was authorized for the deleted object,
+        not for this one, and is refused. Retry it.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     409LastOwner:
       description: >-
         The subject is the last owner of the object, who can't be removed or
-        downgraded.
+        downgraded; or the object was registered again after the request
+        started (cf. `409RegisteredAgain`).
       content:
         application/problem+json:
           schema:

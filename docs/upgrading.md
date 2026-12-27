@@ -3,6 +3,60 @@
 Changes that need action when upgrading from earlier versions of the
 repository's default branch, newest first.
 
+## Reserved identifiers
+
+!!! warning "Breaking changes"
+    `PUT /objects/{object_id}` on the identifier of a deleted object gets
+    `403` unless the user owned the object or is an admin. Deleting an
+    object keeps its owner roles. Deleting objects and access methods, and
+    the role endpoints, get `409` if the object was registered again after
+    the request started.
+
+Deleting an object reserves its identifier for its last owners and admins
+(#154; see [Deleted identifiers](access-control.md#deleted-identifiers)):
+others get `403 Forbidden` when they register it again. Check deployments
+and clients:
+
+- **Identifiers deleted before aren't reserved:** the earlier version
+  revoked all roles of a deleted object and kept no record of it, so
+  anybody can still register those identifiers. Admins who know such
+  identifiers can reserve them by registering a placeholder object under
+  each and deleting it, which reserves it for the admin.
+- **New collection:** the reservations are stored in the collection
+  `deleted_objects` of the database `drsStore`, whose unique index the app
+  creates when it starts; overlays need no change, as FOCA merges them
+  into the base config. Back it up with the rest of the database: losing
+  it releases all reservations.
+- **Owner roles stay after deletion:** the roles of the owners of a deleted
+  object stay in the collection `policy_rules`, as the record of whom its
+  identifier is reserved for; admins see them with FOCA's permissions API.
+  To release a reservation (for example on a user's request to delete
+  their data), see [Deleted identifiers](access-control.md#deleted-identifiers).
+- **New `409 Conflict` answers:** deleting an object or an access method,
+  and the role endpoints, answer `409` if the object was registered again
+  after the request started; retry the request. The pods of the app need
+  synchronized clocks for this check (see [Deleted
+  identifiers](access-control.md#deleted-identifiers)).
+- **Rolling updates:** pods of the earlier version still delete objects
+  without reserving their identifiers, and let anybody register reserved
+  ones, until they stop. To cover deletions during the upgrade, stop them
+  first, as in [Owners of objects](#owners-of-objects) (also required when
+  upgrading from a version before that one).
+- **Rolling back** to an earlier version: the earlier version ignores the
+  collection `deleted_objects` and the owner roles left on deleted
+  identifiers (registering one revokes them), so nothing has to be removed;
+  reservations then don't apply until the upgrade again. To remove them,
+  drop the collection, for example with `mongosh`:
+
+    ```javascript
+    db.getSiblingDB("drsStore").deleted_objects.drop()
+    ```
+
+    The owner roles of deleted identifiers (user identifiers among them)
+    stay in `policy_rules`; remove those of identifiers that hold no object
+    with FOCA's permissions API (`/admin/access-control/`), the role rules
+    on `/ga4gh/drs/v1/objects/<object_id>`.
+
 ## Owners of objects
 
 !!! warning "Breaking changes"

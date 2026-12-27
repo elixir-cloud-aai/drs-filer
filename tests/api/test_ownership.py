@@ -434,8 +434,8 @@ def test_put_object_registered_meanwhile(
     """
     check_put = server._check_put
 
-    def register_first(object_id: str, exists: bool) -> bool:
-        allowed = check_put(object_id, exists)
+    def register_first(object_id: str, *args: Any) -> bool:
+        allowed = check_put(object_id, *args)
         objects.insert_one({**drs_object(), "id": object_id, "name": "other"})
         return allowed
 
@@ -516,7 +516,10 @@ def test_owner_role_fails(
 
 
 def test_delete_object_revokes_roles(client: FlaskClient) -> None:
-    """Deleting an object revokes its roles, also for one with its identifier.
+    """Deleting an object revokes its roles, except those of its owners.
+
+    The owner roles stay on the reserved identifier (see
+    `tests/api/test_reserved_ids.py`); registering it again revokes them.
 
     Args:
         client: Test client.
@@ -526,9 +529,11 @@ def test_delete_object_revokes_roles(client: FlaskClient) -> None:
     assert response.status_code == 200
     assert _grant(client, "newobject", COLLEAGUE, "maintainer").status_code == 200
     assert client.delete(path, headers=make_headers(USER)).status_code == 200
-    response = client.put(path, json=drs_object(), headers=make_headers(STRANGER))
+    response = client.put(path, json=drs_object(), headers=make_headers(COLLEAGUE))
+    assert response.status_code == 403
+    response = client.put(path, json=drs_object(), headers=make_headers(ADMIN))
     assert response.status_code == 200
-    assert body(_roles(client, "newobject")) == _owner(STRANGER)
+    assert body(_roles(client, "newobject")) == _owner(ADMIN)
     assert client.delete(path, headers=make_headers(USER)).status_code == 403
 
 
@@ -541,26 +546,27 @@ def test_delete_object_concurrently(
 ) -> None:
     """An object deleted meanwhile is not found.
 
-    An object registered again with the identifier meanwhile isn't deleted.
+    An object registered again with the identifier meanwhile isn't deleted
+    (`409`).
 
     Args:
         client: Test client.
         objects: Collection `objects`.
-        monkeypatch: Patch of the revocation of roles, called between the
-            check and the deletion.
+        monkeypatch: Patch of the reservation of the identifier, called
+            between the check and the deletion.
         again: Whether the object is registered again after it is deleted.
     """
     object_id = _register(client)
-    remove_roles = server.remove_roles
+    reserve = server.reserve
 
-    def delete_first(id: str) -> None:
+    def delete_first(id: str, stored_id: Any) -> bool:
         if objects.delete_one({"id": id}).deleted_count and again:
             objects.insert_one({**drs_object(), "id": id, "name": "other"})
-        remove_roles(id)
+        return reserve(id, stored_id)
 
-    monkeypatch.setattr(server, "remove_roles", delete_first)
+    monkeypatch.setattr(server, "reserve", delete_first)
     response = client.delete(f"{OBJECTS}/{object_id}", headers=make_headers(ADMIN))
-    assert response.status_code == 404
+    assert response.status_code == (409 if again else 404)
     assert objects.count_documents({"id": object_id}) == int(again)
 
 
@@ -998,8 +1004,8 @@ def test_without_authentication_registered_meanwhile(
     noauth = create_app().app.test_client()
     check_put = server._check_put
 
-    def register_first(object_id: str, exists: bool) -> bool:
-        allowed = check_put(object_id, exists)
+    def register_first(object_id: str, *args: Any) -> bool:
+        allowed = check_put(object_id, *args)
         objects.insert_one({**drs_object(), "id": object_id, "name": "other"})
         return allowed
 
