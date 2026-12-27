@@ -9,6 +9,7 @@ from bson import ObjectId
 from flask import request
 from foca.errors import FieldError, InvalidFieldsProblem
 from foca.security.access_control import (
+    ResourceRole,
     get_current_claims,
     get_current_subject,
     is_permitted,
@@ -50,6 +51,7 @@ from drs_filer.ga4gh.drs.permissions import (
     find_object,
     is_reserved,
     is_usable_id,
+    object_exists,
     own_object,
     release,
     remove_roles,
@@ -648,40 +650,49 @@ def PutObject(object_id: str) -> str:
     # One request at a time registers a reserved identifier again; the
     # reservation stays until the new object is owned, so that others can't
     # add the object meanwhile
-    token = claim(object_id) if reserved else None
-    if reserved and token is None:
+    claimed = claim(object_id) if reserved else None
+    # Also refused if an object was registered with the identifier after the
+    # claimed reservation (e.g., when a late deletion renewed it)
+    if reserved and (claimed is None or object_exists(object_id)):
+        if claimed is not None:
+            unclaim(object_id, claimed)
         logger.info(
             "Object '%s' not added: registered again by another request.",
             escape_log_value(object_id),
         )
         raise Forbidden
-    # The former owners lose their roles before the object is stored, so
-    # that they have none on it
-    roles = take_roles(object_id) if token is not None else []
+    roles: list[ResourceRole] = []
+    registered_meanwhile = False
     try:
-        # Only the object checked may be replaced, not one registered again
-        # with the identifier meanwhile
-        registration = register_object(
-            data=_request_body(),
-            object_id=object_id,
-            created_by=get_current_subject(),
-            stored_id=stored["_id"] if stored is not None else None,
-            allow_replace=allow_replace,
-        )
+        # The former owners lose their roles before the object is stored, so
+        # that they have none on it
+        if claimed is not None:
+            roles = take_roles(object_id)
+        try:
+            # Only the object checked may be replaced, not one registered
+            # again with the identifier meanwhile
+            registration = register_object(
+                data=_request_body(),
+                object_id=object_id,
+                created_by=get_current_subject(),
+                stored_id=stored["_id"] if stored is not None else None,
+                allow_replace=allow_replace,
+            )
+        except Forbidden:
+            registered_meanwhile = True
+            raise
         owned = _owned(registration)
-    except Forbidden:
-        # Registered meanwhile: the roles aren't restored, as they would
-        # apply to that object
-        if token is not None:
-            unclaim(object_id, token)
-        raise
     except Exception:
-        # Not stored, or deleted again as it couldn't be owned: the
-        # identifier stays reserved for the former owners
-        restore_roles(object_id, roles)
-        if token is not None:
-            unclaim(object_id, token)
+        try:
+            # Not stored, or deleted again as it couldn't be owned: the
+            # identifier stays reserved for the former owners; but not if
+            # registered meanwhile, as the roles would apply to that object
+            if not registered_meanwhile:
+                restore_roles(object_id, roles)
+        finally:
+            if claimed is not None:
+                unclaim(object_id, claimed)
         raise
-    if token is not None:
-        release(object_id, token)
+    if claimed is not None:
+        release(object_id, claimed)
     return owned

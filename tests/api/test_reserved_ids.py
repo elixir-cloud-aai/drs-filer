@@ -705,7 +705,7 @@ def test_concurrent_reuse_after_winner(
     claim = server.claim
     nested = client.application.test_client()
 
-    def winner_first(object_id: str) -> str | None:
+    def winner_first(object_id: str) -> permissions.Claim | None:
         monkeypatch.setattr(server, "claim", claim)
         assert _put(nested, COLLEAGUE, name="winner").status_code == 200
         return claim(object_id)
@@ -789,10 +789,10 @@ def test_release_keeps_later_reservation(
     release = server.release
     nested = client.application.test_client()
 
-    def delete_first(object_id: str, token: str) -> None:
+    def delete_first(object_id: str, claimed: permissions.Claim) -> None:
         response = nested.delete(PATH, headers=make_headers(USER))
         assert response.status_code == 200, body(response)
-        release(object_id, token)
+        release(object_id, claimed)
 
     monkeypatch.setattr(server, "release", delete_first)
     assert _put(client, USER).status_code == 200
@@ -911,3 +911,100 @@ def test_deleted_after_reserved(
     monkeypatch.setattr(server, "_delete_stored", delete_first)
     assert client.delete(PATH, headers=make_headers(USER)).status_code == 404
     assert [r["id"] for r in _reservations(mongo_client)] == [OBJECT_ID]
+
+
+def test_claim_needs_reservation_before_request(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A request can't claim a reservation of a deletion after it started.
+
+    As it was authorized against the owners of an earlier deletion: a former
+    co-owner can't take over an identifier that another owner registered
+    again alone and deleted meanwhile.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        monkeypatch: Patch of the claim of the identifier.
+    """
+    assert _put(client, USER).status_code == 200
+    assert _grant(client, OBJECT_ID, COLLEAGUE, "owner").status_code == 200
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 200
+    claim = server.claim
+    nested = client.application.test_client()
+
+    def reuse_and_delete_first(object_id: str) -> Any:
+        monkeypatch.setattr(server, "claim", claim)
+        assert _put(nested, COLLEAGUE).status_code == 200
+        assert nested.delete(PATH, headers=make_headers(COLLEAGUE)).status_code == 200
+        return claim(object_id)
+
+    monkeypatch.setattr(server, "claim", reuse_and_delete_first)
+    assert _put(client, USER).status_code == 403
+    monkeypatch.undo()
+    assert objects.count_documents({}) == 0
+    assert _put(client, USER).status_code == 403
+    assert _put(client, COLLEAGUE).status_code == 200
+
+
+def test_reuse_owner_forbidden(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If granting the owner is refused on reuse, the former owners keep their claim.
+
+    As when a caller names a user to act for without being allowed to.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        monkeypatch: Patch of the grant of the owner role.
+    """
+    assert _put(client, USER).status_code == 200
+    assert _grant(client, OBJECT_ID, COLLEAGUE, "owner").status_code == 200
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 200
+
+    def refuse(path: str) -> None:
+        raise server.Forbidden
+
+    monkeypatch.setattr(permissions, "add_owner", refuse)
+    assert _put(client, USER).status_code == 403
+    monkeypatch.undo()
+    assert objects.count_documents({}) == 0
+    assert _put(client, STRANGER).status_code == 403
+    assert _put(client, COLLEAGUE).status_code == 200
+
+
+def test_reuse_object_registered_after_claim(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A claim is given up if an object was registered with the identifier.
+
+    For example, if a late deletion renewed the reservation of an
+    identifier while another request registered it again: the roles of that
+    object aren't revoked.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        mongo_client: MongoDB client.
+        monkeypatch: Patch of the claim of the identifier.
+    """
+    _put_and_delete(client)
+    claim = server.claim
+
+    def register_after(object_id: str) -> Any:
+        claimed = claim(object_id)
+        objects.insert_one({**drs_object(), "id": object_id, "name": "other"})
+        return claimed
+
+    monkeypatch.setattr(server, "claim", register_after)
+    assert _put(client, USER).status_code == 403
+    reservations = _reservations(mongo_client)
+    assert [set(r) for r in reservations] == [{"id", "deleted_at"}]

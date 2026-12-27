@@ -178,8 +178,11 @@ In detail:
   are admins'; the others stay reserved for their last owners.
 - One request at a time registers a reserved identifier again: a former
   owner doing so while another one does gets `403`, and the other's new
-  object keeps its owner. A claim of a request that stopped midway (for
-  example a pod killed) expires after 5 minutes.
+  object keeps its owner, also if the identifier was registered again and
+  deleted while the request ran. A claim of a request that stopped midway
+  (for example a pod killed) expires after 5 minutes; a request still
+  running by then (for example on a stalled database) may lose the
+  identifier to another former owner.
 - Identifiers of objects deleted before the reservations were introduced
   aren't reserved (see the [upgrade
   guide](upgrading.md#reserved-identifiers)).

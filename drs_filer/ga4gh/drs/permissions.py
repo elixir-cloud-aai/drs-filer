@@ -31,7 +31,7 @@ with the identifier.
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 import logging
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import uuid4
 
 from flask import has_request_context, request
@@ -126,8 +126,9 @@ def reserve(object_id: str, stored_id: Any) -> bool:
     The owner roles of the object stay on its path, for its owners to
     register the identifier again; the other roles (maintainers) are
     revoked. Call this before deleting the object, so that requests find
-    either the object or the reservation. A new reservation replaces an
-    earlier one, and any claim on it (cf. `claim()`).
+    either the object or the reservation. A new reservation replaces the
+    time of an earlier one, and keeps any claim on it, which then can't
+    release it (cf. `release()`).
 
     Nothing changes if the object was deleted meanwhile, so that a request
     authorized for it doesn't revoke the roles of an object registered
@@ -155,33 +156,47 @@ def reserve(object_id: str, stored_id: Any) -> bool:
                 subject_type=role.subject_type,
             )
     get_collection(RESERVATIONS).update_one(
-        {"id": object_id},
-        {"$set": {"deleted_at": now()}, "$unset": {"claim": "", "claimed_at": ""}},
-        upsert=True,
+        {"id": object_id}, {"$set": {"deleted_at": now()}}, upsert=True
     )
     return True
 
 
-def claim(object_id: str) -> str | None:
+class Claim(NamedTuple):
+    """Claim on a reserved identifier (cf. `claim()`).
+
+    Attributes:
+        token: Token of the claim.
+        deleted_at: Time of the deletion that the claimed reservation is of.
+    """
+
+    token: str
+    deleted_at: datetime
+
+
+def claim(object_id: str) -> Claim | None:
     """Claim a reserved identifier, before registering it again.
 
     Only one request at a time may register a reserved identifier again, so
     that the others don't revoke the roles of its new object (cf.
     `take_roles()`). Claims older than `CLAIM_TIMEOUT` (of requests that
     stopped before they released or gave up their claim) may be taken over.
+    Only a reservation of a deletion before the current request started may
+    be claimed, as the request was authorized against the roles of an
+    earlier one.
 
     Args:
         object_id: Object identifier.
 
     Returns:
-        Token of the claim, to release it (cf. `release()`, `unclaim()`);
-        `None` if the identifier isn't reserved (any more), or another
-        request claimed it.
+        The claim, to release it (cf. `release()`, `unclaim()`); `None` if
+        the identifier isn't reserved (any more), another request claimed
+        it, or it was deleted again after the request started.
     """
     token = uuid4().hex
     claimed = get_collection(RESERVATIONS).find_one_and_update(
         {
             "id": object_id,
+            "deleted_at": {"$lte": request_started()},
             "$or": [
                 {"claim": {"$exists": False}},
                 {"claimed_at": {"$lt": now() - CLAIM_TIMEOUT}},
@@ -189,39 +204,46 @@ def claim(object_id: str) -> str | None:
         },
         {"$set": {"claim": token, "claimed_at": now()}},
     )
-    return token if claimed is not None else None
+    if claimed is None:
+        return None
+    return Claim(token, claimed["deleted_at"])
 
 
-def unclaim(object_id: str, token: str) -> None:
+def unclaim(object_id: str, claimed: Claim) -> None:
     """Give up a claim on a reserved identifier (cf. `claim()`).
 
     Args:
         object_id: Object identifier.
-        token: Token of the claim.
+        claimed: The claim.
     """
     get_collection(RESERVATIONS).update_one(
-        {"id": object_id, "claim": token},
+        {"id": object_id, "claim": claimed.token},
         {"$unset": {"claim": "", "claimed_at": ""}},
     )
 
 
-def release(object_id: str, token: str) -> None:
+def release(object_id: str, claimed: Claim) -> None:
     """Release the reserved identifier of an object registered again.
 
     Only the claimed reservation is removed, not one of a later deletion of
-    the new object.
+    the new object (with a later time), whose claim is given up instead.
 
     Args:
         object_id: Object identifier.
-        token: Token of the claim (cf. `claim()`).
+        claimed: The claim (cf. `claim()`).
     """
     reservations = get_collection(RESERVATIONS)
-    if reservations.delete_one({"id": object_id, "claim": token}).deleted_count:
-        logger.info(
-            "Reserved identifier '%s' registered again by '%s'.",
-            escape_log_value(object_id),
-            escape_log_value(get_current_subject()),
-        )
+    released = reservations.delete_one(
+        {"id": object_id, "claim": claimed.token, "deleted_at": claimed.deleted_at}
+    )
+    if not released.deleted_count:
+        unclaim(object_id, claimed)
+        return
+    logger.info(
+        "Reserved identifier '%s' registered again by '%s'.",
+        escape_log_value(object_id),
+        escape_log_value(get_current_subject()),
+    )
 
 
 def take_roles(object_id: str) -> list[ResourceRole]:
@@ -334,6 +356,18 @@ def find_object(object_id: str) -> dict[str, Any]:
         raise ObjectNotFound
     check_started_after(object_id, stored)
     return stored
+
+
+def object_exists(object_id: str) -> bool:
+    """Check whether an object with an identifier is stored.
+
+    Args:
+        object_id: Object identifier.
+
+    Returns:
+        Whether the object is stored.
+    """
+    return get_collection("objects").count_documents({"id": object_id}, limit=1) > 0
 
 
 def own_object(object_id: str, stored_id: Any) -> None:
