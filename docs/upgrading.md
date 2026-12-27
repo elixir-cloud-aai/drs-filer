@@ -79,12 +79,19 @@ admins do everything. Check deployments and clients:
   replace an object; they also serve the object list without a token. The
   chart's Deployment uses the strategy `RollingUpdate` (from the FOCA
   library chart, `maxSurge: 25%`), which runs old and new pods side by
-  side, so scale the app's Deployment to `0` first (a short downtime):
+  side, so check that the upgrade renders, then scale the app's Deployment
+  to `0` (a short downtime; selected by its labels, as its name depends on
+  the release name and `fullnameOverride`):
 
     ```bash
-    kubectl scale deployment <release>-drs-filer -n <namespace> --replicas=0
+    helm upgrade <release> <chart> -n <namespace> -f <values-file> --dry-run=server
+    kubectl scale deployment -n <namespace> --replicas=0 \
+      -l app.kubernetes.io/instance=<release>,app.kubernetes.io/name=drs-filer,app.kubernetes.io/component=app
     helm upgrade <release> <chart> -n <namespace> -f <values-file>
     ```
+
+    If `helm upgrade` fails after the scale step, scale the Deployment
+    back (`--replicas=<n>`) until the values are fixed.
 
     With Docker Compose, `docker compose up` stops the old container before
     it starts the new one.

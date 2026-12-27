@@ -171,8 +171,9 @@ guide](upgrading.md#owners-of-objects).
 The object and its owner role are stored one after the other. If granting
 the role fails, the object is deleted again and the request fails (`500
 Internal Server Error`); but if the app stops in between (for example a
-pod killed during the request), the object stays without an owner, and the
-client gets no answer or an error from the proxy. Such an object is
+pod killed during the request), or the database fails both for the role
+and for deleting the object again, the object stays without an owner, and
+the client gets no answer, an error from the proxy, or `500`. Such an object is
 served, but only admins can change it: an admin grants the owner (as
 above) or deletes it. The user who registered it is stored with it
 (`_createdBy`, see above).

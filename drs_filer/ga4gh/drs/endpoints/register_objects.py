@@ -144,7 +144,11 @@ def register_object(
         logger.info("Added object with id '%s'.", data["id"])
         return Registration(data["id"], inserted.inserted_id, created=True)
 
-    logger.error("Could not generate unique identifier. Tried %s times.", retries + 1)
+    logger.error(
+        "Could not generate a unique identifier that roles can be stored for "
+        "(check `custom.objects.id`, e.g., its length). Tried %s times.",
+        retries + 1,
+    )
     raise InternalServerError
 
 
