@@ -168,6 +168,15 @@ them, and grant them an owner (`PUT
 (`400 Bad Request` otherwise). See the [upgrade
 guide](upgrading.md#owners-of-objects).
 
+The object and its owner role are stored one after the other. If granting
+the role fails, the object is deleted again and the request fails (`500
+Internal Server Error`); but if the app stops in between (for example a
+pod killed during the request), the object stays without an owner, and the
+client gets no answer or an error from the proxy. Such an object is
+served, but only admins can change it: an admin grants the owner (as
+above) or deletes it. The user who registered it is stored with it
+(`_createdBy`, see above).
+
 Roles are granted, revoked and listed with FOCA's [resource ownership
 helpers](https://foca.readthedocs.io/en/latest/access-control/#resource-ownership)
 and its ready-made role controllers, for the roles in

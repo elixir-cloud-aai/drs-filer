@@ -72,11 +72,35 @@ admins do everything. Check deployments and clients:
   the object was deleted, or deleted and registered again, while it was
   replaced, and `403 Forbidden` if another user registered the identifier
   meanwhile; it never replaces an object other than the one it checked.
-- During a rolling update, pods of the earlier version still refuse writes
-  of users other than admins, and serve the object list without a token,
-  until they are replaced. To close that window, stop them before the new
-  ones start, as described in [Access tokens for
-  writes](#access-tokens-for-writes).
+- **Required: stop all pods of earlier versions before the new one
+  starts.** Pods of earlier versions don't know the internal fields: they
+  would serve `_createdBy` (user identifiers) and the timestamps of
+  objects that new pods store, in public reads, and drop them when they
+  replace an object; they also serve the object list without a token. The
+  chart's Deployment uses the strategy `RollingUpdate` (from the FOCA
+  library chart, `maxSurge: 25%`), which runs old and new pods side by
+  side, so scale the app's Deployment to `0` first (a short downtime):
+
+    ```bash
+    kubectl scale deployment <release>-drs-filer -n <namespace> --replicas=0
+    helm upgrade <release> <chart> -n <namespace> -f <values-file>
+    ```
+
+    With Docker Compose, `docker compose up` stops the old container before
+    it starts the new one.
+- **Rolling back** to an earlier version: stop all pods of this version,
+  then remove the internal fields before the earlier version starts, as it
+  would serve them, for example with `mongosh`:
+
+    ```javascript
+    db.getSiblingDB("drsStore").objects.updateMany(
+      {},
+      { $unset: { _createdBy: "", _createdAt: "", _updatedAt: "" } }
+    )
+    ```
+
+    The roles on objects stay in the collection `policy_rules`; the
+    earlier version doesn't use them.
 
 ## FOCA 0.25
 
