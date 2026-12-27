@@ -9,8 +9,10 @@ The chart in the repository downloads the library chart with `helm
 dependency build` (see [Installation](#installation)).
 
 Reads are public, except access URLs, which need an access token by
-default; writes need an access token of an admin of the identity provider
-that `config` sets (see [Configuration](#configuration) and [Access
+default, and the object list, which needs an admin's; writes need an access
+token of the identity provider that `config` sets: any user registers
+objects and owns them, owners and admins change them (see
+[Configuration](#configuration) and [Access
 control](https://drs-filer.readthedocs.io/en/latest/access-control/)).
 
 ## Configuration
@@ -277,9 +279,12 @@ Reads are public, except access URLs, which need an access token of any
 user by default (see [Requiring login for
 reads](https://drs-filer.readthedocs.io/en/latest/access-control/#requiring-login-for-reads),
 also to make them public or to require login for all reads, with
-`config`); writes (registering, replacing and deleting objects and access
-methods, posting the service info) need an access token of an admin of the
-identity provider in `config` (see
+`config`); the object list needs an access token of an admin; writes
+(registering, replacing and deleting objects and access methods, managing
+the roles on objects, posting the service info) need an access token of the
+identity provider in `config`: any user registers objects and becomes
+their owner, owners and admins change them, and only admins post the
+service info (see
 [Configuration](#configuration) and [Access
 control](https://drs-filer.readthedocs.io/en/latest/access-control/)). Helm's
 notes after installing say so, and warn if authentication is disabled

@@ -3,8 +3,8 @@
 Skipped unless `DRS_FILER_URL` is set to the base URL of the API, e.g.,
 `http://localhost:8080/ga4gh/drs/v1`; network access is allowed for these
 tests (see `tests/smoke/conftest.py`). Each test registers the objects it
-needs and deletes them again. Writes and access URLs need an access token
-of an admin, set in `DRS_FILER_TOKEN`, unless authentication is disabled
+needs and deletes them again. Writes, the object list and access URLs need
+an access token of an admin, set in `DRS_FILER_TOKEN`, unless authentication is disabled
 (as in CI, with `config.noauth.yaml` or `config.api.specs.drs.disable_auth`
 of the chart; see "Running without authentication" in
 `docs/development.md`); other reads and the passport operations are sent
@@ -22,7 +22,7 @@ from tests.mock_data import SERVICE_INFO, drs_object, drs_service_fields
 
 DRS_FILER_URL = os.environ.get("DRS_FILER_URL", "")
 TIMEOUT = 30  # seconds per request
-# Session of the writes and of access URLs, with the token of
+# Session of the writes, the object list and access URLs, with the token of
 # `DRS_FILER_TOKEN`, if set
 WRITER = requests.Session()
 if token := os.environ.get("DRS_FILER_TOKEN", ""):
@@ -86,20 +86,18 @@ def access_ids(object_id: str) -> list[str]:
     return [method["access_id"] for method in response.json()["access_methods"]]
 
 
-def _list_objects(
-    session: requests.Session | None = None, page_size: int = 50
-) -> list[dict[str, Any]]:
-    """List all objects, page by page.
+def _list_objects(page_size: int = 50) -> list[dict[str, Any]]:
+    """List all objects, page by page, with the token of `WRITER`.
+
+    The object list is for admins only.
 
     Args:
-        session: Session of the requests (e.g., `WRITER`, with a token); by
-            default, requests without a token.
         page_size: Number of objects per page.
 
     Returns:
         Objects of all pages.
     """
-    client = session or requests.Session()
+    client = WRITER
     objects: list[dict[str, Any]] = []
     params: dict[str, Any] = {"pageSize": page_size}
     while True:
@@ -196,7 +194,7 @@ def test_service_info(object_id: str) -> None:
     """
     response = WRITER.post(_url("/service-info"), json=SERVICE_INFO, timeout=TIMEOUT)
     assert response.status_code == 201
-    objects = _list_objects(WRITER)
+    objects = _list_objects()
     assert object_id in [obj["id"] for obj in objects]
     blobs = [obj["size"] for obj in objects if "contents" not in obj]
     response = requests.get(_url("/service-info"), timeout=TIMEOUT)

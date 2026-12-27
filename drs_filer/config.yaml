@@ -10,10 +10,12 @@ server:
 # Authentication and access control, as in TRS-Filer and Cloud Registry:
 # access URLs require an access token of any user (the patch
 # `api/patches/login-for-access-urls.yaml` of `api.specs.drs.patches`), other
-# reads are public; writes (registering, replacing and deleting objects and
-# access methods, posting the service info) require an access token (the
-# `security` of these operations in `api/additions.openapi.yaml`) and, until
-# objects have owners (#95), the role `admin`. See `docs/access-control.md`
+# reads are public, except the object list (`GET /objects`); writes
+# (registering, replacing and deleting objects and access methods, managing
+# the roles on objects, posting the service info) and the object list
+# require an access token (the `security` of these operations in
+# `api/additions.openapi.yaml`); who may make them is decided by the roles on
+# objects and the policies below. See `docs/access-control.md`
 # Cf. https://foca.readthedocs.io/en/latest/configuration/auth/ and
 # https://foca.readthedocs.io/en/latest/configuration/access-control/
 security:
@@ -46,21 +48,35 @@ security:
         # the admin role); none by default. E.g.:
         # userinfo_claims:
         #   - groups
-    # Access control: only admins may write, until objects have owners (#95);
-    # admins may do everything (the model's matcher), and no rule allows
-    # writes to other users. Policies are enforced on the operations that
-    # require a token (the writes, the access URLs and the reads that
-    # deployments require login for)
+    # Access control, as in TRS-Filer and Cloud Registry: any authenticated
+    # user may register objects and becomes their owner; owners may replace
+    # and delete their objects, delete their access methods, and grant other
+    # users, or groups they are members of, the roles `owner` or `maintainer`
+    # (delete access methods) on them; only admins may list the objects and
+    # post the service info (no rule allows it to others); admins may do
+    # everything (the model's matcher). Roles on objects are managed with
+    # FOCA's resource ownership helpers (see
+    # `drs_filer/ga4gh/drs/permissions.py`). Policies are enforced on the
+    # operations that require a token (the writes, the role endpoints, the
+    # object list, the access URLs and the reads that deployments require
+    # login for)
     # Cf. https://foca.readthedocs.io/en/latest/access-control/
     access_control:
         enabled: True
         enforce: True
         # Refuse to start if `enforce` is false, which would let any valid
-        # token of a trusted issuer write, not only admins (FOCA)
+        # token of a trusted issuer make every request, not only those the
+        # policies allow (FOCA)
         require_enforced: True
         model: access_control/model.conf
         db_name: drsStore
         collection_name: policy_rules
+        # Roles on objects, which FOCA's ownership helpers grant and revoke;
+        # groups must not be mapped to them (`group_mapping`), as their
+        # members would get the role on all objects
+        resource_roles:
+            - owner
+            - maintainer
         # Deployments set the claim with the groups of users (`claim_groups`)
         # and map their admin groups (values of that claim) to the role
         # `admin` (`group_mapping`); the app refuses to start without them,
@@ -68,6 +84,10 @@ security:
         # claim_groups: groups
         # group_mapping:
         #   drs-admins: admin
+        # Also use all values of `claim_groups` (prefixed with `group:`) as
+        # subjects, so that roles on objects granted to groups apply while
+        # `group_mapping` is set
+        keep_group_subjects: True
         # Refuse to start without admins, i.e., unless a group is mapped to
         # the role `admin` (`group_mapping`) or a rule of `policies` grants
         # it (FOCA; false: start with a warning)
@@ -76,14 +96,35 @@ security:
         # via the permissions API. Named, so that overlays can add, change
         # or remove single rules by name (`null` removes a rule)
         policies:
-            # Any authenticated user may read: get access URLs, list objects
-            # and get an object. Only evaluated for the reads that require
-            # login: access URLs by default, the other reads if a deployment
-            # requires login for them (see "Requiring login for reads" in
+            # Any authenticated user may register objects (and becomes their
+            # owner); also with `PUT /objects/{object_id}` for identifiers of
+            # no object, which doesn't enforce policies itself and checks
+            # `owners-change-objects` (and admins) for stored objects
+            register-objects: [p, "*", /ga4gh/drs/v1/objects/register, POST]
+            # Owners may replace and delete their objects, delete their access
+            # methods, and manage their roles
+            owners-change-objects: [p, owner, "/ga4gh/drs/v1/objects/:object_id", "(PUT)|(DELETE)"]
+            owners-delete-access-methods: [p, owner, "/ga4gh/drs/v1/objects/:object_id/access/:access_id", DELETE]
+            owners-list-permissions: [p, owner, "/ga4gh/drs/v1/objects/:object_id/permissions", GET]
+            # Users (namespaced by issuer, e.g.,
+            # `https://login.example.org/oidc/|alice`) and groups may contain
+            # slashes; each rule covers only one of them, so overlays can
+            # restrict them separately
+            owners-change-permissions: [p, owner, "/ga4gh/drs/v1/objects/:object_id/permissions/users/*", "(PUT)|(DELETE)"]
+            owners-change-group-permissions: [p, owner, "/ga4gh/drs/v1/objects/:object_id/permissions/groups/*", "(PUT)|(DELETE)"]
+            # Maintainers may delete access methods, but not replace or delete
+            # the object
+            maintainers-delete-access-methods: [p, maintainer, "/ga4gh/drs/v1/objects/:object_id/access/:access_id", DELETE]
+            # No rules for listing the objects (`GET /objects`) and posting
+            # the service info: only admins may
+
+            # Any authenticated user may read: get access URLs and get an
+            # object. Only evaluated for the reads that require login: access
+            # URLs by default, objects if a deployment requires login for
+            # them (see "Requiring login for reads" in
             # `docs/access-control.md`). `HEAD` too, which Flask serves from
             # the `GET` operations and access control checks as `HEAD`
             get-access-urls: [p, "*", "/ga4gh/drs/v1/objects/:object_id/access/:access_id", "GET|HEAD"]
-            list-objects: [p, "*", /ga4gh/drs/v1/objects, "GET|HEAD"]
             get-objects: [p, "*", "/ga4gh/drs/v1/objects/:object_id", "GET|HEAD"]
 
 db:
@@ -137,7 +178,8 @@ api:
             patches:
                 - api/patches/login-for-access-urls.yaml
             # FOCA's token validation, for the operations that require a
-            # token (`security` of `BearerAuth`: the writes and access URLs)
+            # token (`security` of `BearerAuth`: the writes, the roles on
+            # objects, the object list and access URLs)
             add_security_fields:
                 x-bearerInfoFunc: foca.security.auth.validate_token
             # `True` removes the security requirements: all operations,

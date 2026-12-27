@@ -100,8 +100,8 @@ def test_reregister_access_method_without_id(
     As in the upgrade notes (`docs/upgrading.md`): the query finds objects
     with access methods without `access_id`, and `PUT` of the object as
     stored (not as `GET` serves it, without access URLs while these need
-    login), without `id`, `self_uri` and `access_id`, makes all its access
-    methods addressable, with their access URLs.
+    login), without `id`, `self_uri`, `access_id` and the internal fields,
+    makes all its access methods addressable, with their access URLs.
     """
     query = {"access_methods": {"$elemMatch": {"access_id": {"$exists": False}}}}
     object_id, access_ids = _register(client, access_methods=2)
@@ -109,7 +109,8 @@ def test_reregister_access_method_without_id(
     objects.update_one(
         {"id": object_id}, {"$unset": {"access_methods.0.access_id": ""}}
     )
-    stored = list(objects.find(query, {"_id": 0}))
+    hidden = {"_id": 0, "_createdBy": 0, "_createdAt": 0, "_updatedAt": 0}
+    stored = list(objects.find(query, hidden))
     assert [obj["id"] for obj in stored] == [object_id]
     obj = stored[0]
     # As the script of the upgrade notes: objects stored by earlier

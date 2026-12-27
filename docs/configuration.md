@@ -131,8 +131,9 @@ Users are identified by the `sub` claim of their tokens, namespaced by the
 issuer (`<namespace>|<sub>`, by default with the issuer as namespace, e.g.,
 `https://login.example.org/oidc/|alice`), also if only one issuer is trusted
 (FOCA 0.23), so that trusting another issuer later changes nothing about
-what is stored. DRS-Filer stores no users itself (objects have no owners
-yet, #95); these identifiers name users in rules of
+what is stored. DRS-Filer stores them in the roles on objects and as who
+registered an object (see [Roles on
+objects](access-control.md#roles-on-objects)); they also name users in rules of
 `security.access_control.policies` (`user:<namespace>|<sub>`, e.g., `[g,
 "user:https://login.example.org/oidc/|alice", admin]`) and in roles granted
 via FOCA's permissions API (`/admin/access-control/`). Bare users

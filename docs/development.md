@@ -71,8 +71,9 @@ commit or deploy it.
 
 ## Running without authentication
 
-Writes need an access token of an admin (see [Access
-control](access-control.md)), also with Docker Compose, whose development
+Writes need an access token (of any user to register objects, of an owner
+or admin to change them, see [Access control](access-control.md)), also
+with Docker Compose, whose development
 overlay (`config.dev.yaml`) trusts a fictitious identity provider and
 requires no admins. To set your own identity provider and admin group, see
 [Docker Compose](configuration.md#docker-compose) and [Deployment
@@ -89,7 +90,9 @@ DRS_FILER_CONFIG_OVERLAY=/etc/drs-filer/config.dev.yaml:/etc/drs-filer/config.no
   docker compose up --build --wait
 ```
 
-All operations are then public, writes too, and FOCA warns on startup that
+All operations are then public, writes and the object list too (objects
+get no owners, and roles on objects can't be managed), and FOCA warns on
+startup that
 authentication is disabled (`Authentication is disabled for spec 'drs'`).
 Run `docker compose up --wait` without the variable to enable it again. Only
 use this on your machine (Docker Compose publishes the app on the loopback
@@ -128,8 +131,9 @@ same targets for Codecov in `codecov.yml`):
 - **Smoke test** (`tests/smoke/`): the API of a running app, e.g., of the
   Compose stack (see [Getting started](getting-started.md)); skipped unless
   `DRS_FILER_URL` is set. It registers objects and service info, and reads
-  access URLs, so it needs an admin's access token in `DRS_FILER_TOKEN`
-  (sent with writes and access URLs), or an app without
+  access URLs, and lists the objects, so it needs an admin's access token
+  in `DRS_FILER_TOKEN` (sent with writes, the object list and access URLs),
+  or an app without
   authentication (see [Running without
   authentication](#running-without-authentication)), as in CI:
 

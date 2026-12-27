@@ -11,6 +11,9 @@ CONFIG_PATH = ROOT / "drs_filer" / "config.yaml"
 DEV_OVERLAY_PATH = ROOT / "config.dev.yaml"
 # HTTP methods of the Path Item Objects of OpenAPI 3
 METHODS = {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
+# Controllers of the roles on objects, the only other module of the package
+# that operations name
+PERMISSIONS_CONTROLLER = "drs_filer.ga4gh.drs.permissions"
 
 
 def test_debug_mode_off() -> None:
@@ -27,9 +30,11 @@ def test_operations_routed_to_package() -> None:
     """All operations are routed to the controllers of the installed package.
 
     FOCA adds `drs_filer.ga4gh.drs.server` to all operations
-    (`add_operation_fields`), unless they name another controller, which none
-    does. Connexion reads `x-openapi-router-controller` for OpenAPI 3; the
-    vendored specification names `ga4gh.drs.server` in
+    (`add_operation_fields`), unless they name another controller of the
+    package, which only the roles on objects do
+    (`drs_filer.ga4gh.drs.permissions`). Connexion reads
+    `x-openapi-router-controller` for OpenAPI 3; the vendored specification
+    names `ga4gh.drs.server` in
     `x-swagger-router-controller` (of OpenAPI 2), which Connexion ignores
     here, and which wouldn't be importable from an installed package.
     """
@@ -48,7 +53,10 @@ def test_operations_routed_to_package() -> None:
         ]
         assert operations, path
         for operation in operations:
-            assert "x-openapi-router-controller" not in operation, path
+            # Only the roles on objects go to FOCA's role controllers, via
+            # the package's own module
+            controller = operation.get("x-openapi-router-controller")
+            assert controller in (None, PERMISSIONS_CONTROLLER), path
 
 
 def test_dev_overlay() -> None:
@@ -84,7 +92,10 @@ def test_auth_without_deployment_defaults() -> None:
 
     Each deployment sets its own (the app refuses to start without them);
     access control is enabled and enforced, and admins are required.
-    The only rules let any authenticated user read.
+    Any authenticated user may register objects and read (where reads need
+    login); owners and maintainers change their objects (roles on objects,
+    `tests/api/test_ownership.py`); no rule allows listing the objects or
+    posting the service info (admins only).
     """
     security = yaml.safe_load(CONFIG_PATH.read_text())["security"]
     assert security["auth"]["issuers"] == []
@@ -95,17 +106,55 @@ def test_auth_without_deployment_defaults() -> None:
     assert access_control["enforce"] is True
     assert access_control["require_enforced"] is True
     assert access_control["require_admin"] is True
+    assert access_control["resource_roles"] == ["owner", "maintainer"]
+    assert access_control["keep_group_subjects"] is True
     assert "group_mapping" not in access_control
-    # Only rules for reads, of any authenticated user
+    objects = "/ga4gh/drs/v1/objects"
     assert access_control["policies"] == {
+        "register-objects": ["p", "*", f"{objects}/register", "POST"],
+        "owners-change-objects": [
+            "p",
+            "owner",
+            f"{objects}/:object_id",
+            "(PUT)|(DELETE)",
+        ],
+        "owners-delete-access-methods": [
+            "p",
+            "owner",
+            f"{objects}/:object_id/access/:access_id",
+            "DELETE",
+        ],
+        "owners-list-permissions": [
+            "p",
+            "owner",
+            f"{objects}/:object_id/permissions",
+            "GET",
+        ],
+        "owners-change-permissions": [
+            "p",
+            "owner",
+            f"{objects}/:object_id/permissions/users/*",
+            "(PUT)|(DELETE)",
+        ],
+        "owners-change-group-permissions": [
+            "p",
+            "owner",
+            f"{objects}/:object_id/permissions/groups/*",
+            "(PUT)|(DELETE)",
+        ],
+        "maintainers-delete-access-methods": [
+            "p",
+            "maintainer",
+            f"{objects}/:object_id/access/:access_id",
+            "DELETE",
+        ],
         "get-access-urls": [
             "p",
             "*",
-            "/ga4gh/drs/v1/objects/:object_id/access/:access_id",
+            f"{objects}/:object_id/access/:access_id",
             "GET|HEAD",
         ],
-        "list-objects": ["p", "*", "/ga4gh/drs/v1/objects", "GET|HEAD"],
-        "get-objects": ["p", "*", "/ga4gh/drs/v1/objects/:object_id", "GET|HEAD"],
+        "get-objects": ["p", "*", f"{objects}/:object_id", "GET|HEAD"],
     }
     spec = yaml.safe_load(CONFIG_PATH.read_text())["api"]["specs"]["drs"]
     assert spec["disable_auth"] is False
