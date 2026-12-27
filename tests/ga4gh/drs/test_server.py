@@ -467,8 +467,14 @@ def test_DeleteAccessMethod_InternalServerError(
         DeleteAccessMethod.__wrapped__("a011", "2")
 
 
-def test_RegisterObject() -> None:
-    """Test for creating a new object with an auto-generated identifier."""
+def test_RegisterObject(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test for creating a new object with an auto-generated identifier.
+
+    Generated identifiers are checked against the resource paths of an app
+    with an API, as in the app tests (`tests/api/test_ownership.py`), so not
+    here.
+    """
+    monkeypatch.setattr(server, "is_usable_id", lambda object_id: True)
     app = Flask(__name__)
     app.config.foca = Config(db=MongoConfig(**MONGO_CONFIG), custom=CUSTOM_CONFIG)
     app.config.foca.db.dbs["drsStore"].collections[

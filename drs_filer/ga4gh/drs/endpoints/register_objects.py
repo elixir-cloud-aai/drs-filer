@@ -1,5 +1,6 @@
 """Controller for registering new DRS objects."""
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 import logging
 from typing import Any, NamedTuple
@@ -55,6 +56,7 @@ def register_object(
     stored_id: Any = None,
     allow_replace: bool = False,
     retries: int = 9,
+    usable: Callable[[str], bool] = lambda _: True,
 ) -> Registration:
     """Register data object.
 
@@ -77,7 +79,10 @@ def register_object(
             (e.g., without authentication); otherwise, the request is refused.
         retries: If `object_id` is not supplied, how many times should the
             generation of a random identifier and insertion into the database
-            be retried in case of `DuplicateKeyError`s.
+            be retried in case of `DuplicateKeyError`s, or of identifiers that
+            aren't `usable`.
+        usable: Check of generated identifiers (e.g., whether roles can be
+            stored for them); others are skipped before they are inserted.
 
     Returns:
         The identifier of the object, the MongoDB identifier of the stored
@@ -126,6 +131,12 @@ def register_object(
     for i in range(retries + 1):
         logger.debug("Trying to insert object: try %s", i)
         data["id"] = generate_id(charset=id_config.charset, length=id_config.length)
+        if not usable(data["id"]):
+            logger.warning(
+                "Generated identifier '%s' skipped: roles can't be stored for it.",
+                escape_log_value(data["id"]),
+            )
+            continue
         try:
             inserted = db_collection.insert_one({**data, **internal})
         except DuplicateKeyError:

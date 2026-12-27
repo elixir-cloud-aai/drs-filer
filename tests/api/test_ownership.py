@@ -1111,3 +1111,29 @@ def test_grant_unknown_user(client: FlaskClient) -> None:
     errors = [(e["parameter"], e["code"]) for e in body(response)["errors"]]
     assert errors == [("userId", "unknown-user")]
     assert body(_roles(client, object_id)) == _owner(USER)
+
+
+def test_generated_id_unusable(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Generated identifiers that roles can't be stored for are skipped.
+
+    Another one is generated instead (for example for a charset of the
+    deployment with commas), before anything is inserted.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        monkeypatch: Patch of the identifier generation.
+    """
+    ids = iter(["a,b", ".", "usable"])
+    monkeypatch.setattr(register_objects, "generate_id", lambda **_: next(ids))
+    response = client.post(
+        f"{OBJECTS}/register", json=drs_object(), headers=make_headers(USER)
+    )
+    assert response.status_code == 200, body(response)
+    assert body(response) == "usable"
+    assert [obj["id"] for obj in objects.find()] == ["usable"]
+    assert body(_roles(client, "usable")) == _owner(USER)
