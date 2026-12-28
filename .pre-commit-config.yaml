@@ -19,13 +19,13 @@ repos:
       - id: trailing-whitespace
         exclude: ^drs_filer/api/[0-9]{8}\.
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: ef6cf06c079dd6b299dfc720b0f14400c9d168e1  # frozen: v0.17.5
+    rev: 580f4ecf88124e8226fb96231fe92f115d14b339  # frozen: v0.17.8
     hooks:
       - id: ruff-check
       - id: ruff-format
   # Rules and their tests in `.semgrep/`
   - repo: https://github.com/semgrep/pre-commit
-    rev: 14ad2383dd6f19216cc78ba8ea1d4f607fc29df1  # frozen: v1.185.0
+    rev: 1e97a62fff340ff14be12be6322297723a4662f0  # frozen: v1.190.0
     hooks:
       - id: semgrep
         args:
