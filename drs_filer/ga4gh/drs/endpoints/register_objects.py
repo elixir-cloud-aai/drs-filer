@@ -1,15 +1,21 @@
 """Controller for registering new DRS objects."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 import logging
 from typing import Any, NamedTuple
 
 from foca.utils.logging import escape_log_value
 from foca.utils.misc import generate_id
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import DocumentTooLarge, DuplicateKeyError, OperationFailure
 
-from drs_filer.errors.exceptions import Conflict, Forbidden, InternalServerError
+from drs_filer.errors.exceptions import (
+    Conflict,
+    Forbidden,
+    InternalServerError,
+    ObjectTooLarge,
+)
 from drs_filer.utils import get_collection, get_custom_config
 
 logger = logging.getLogger(__name__)
@@ -23,6 +29,8 @@ CREATED_BY = "_createdBy"
 CREATED_AT = "_createdAt"
 UPDATED_AT = "_updatedAt"
 INTERNAL_FIELDS = (CREATED_BY, CREATED_AT, UPDATED_AT)
+# Error code of MongoDB for documents that are too large (`BSONObjectTooLarge`)
+BSON_OBJECT_TOO_LARGE = 10334
 
 
 class Registration(NamedTuple):
@@ -49,6 +57,30 @@ def now() -> datetime:
     return time.replace(microsecond=time.microsecond // 1000 * 1000)
 
 
+@contextmanager
+def _refuse_too_large() -> Iterator[None]:
+    """Refuse objects that MongoDB can't store because of their size.
+
+    PyMongo refuses most of them itself; MongoDB refuses those that exceed its
+    limit by less than PyMongo's tolerance (16 KiB).
+
+    Yields:
+        Nothing.
+
+    Raises:
+        ObjectTooLarge: The object written in the context is too large.
+    """
+    try:
+        yield
+    except DocumentTooLarge:
+        raise ObjectTooLarge from None
+    except OperationFailure as error:
+        if error.code == BSON_OBJECT_TOO_LARGE:
+            raise ObjectTooLarge from None
+        raise
+
+
+@_refuse_too_large()
 def register_object(
     data: dict[str, Any],
     object_id: str | None = None,
@@ -94,6 +126,7 @@ def register_object(
         Forbidden: An object was registered with the identifier meanwhile,
             and may not be replaced (`allow_replace`).
         InternalServerError: No unique identifier could be generated.
+        ObjectTooLarge: The object is larger than MongoDB can store.
     """
     db_collection = get_collection("objects")
     id_config = get_custom_config().objects.id

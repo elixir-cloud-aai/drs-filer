@@ -20,6 +20,7 @@ from drs_filer.ga4gh.drs.endpoints.service_info import (
     RegisterServiceInfo,
 )
 from drs_filer.ga4gh.drs.permissions import record_request_start
+from drs_filer.request_limits import check_request
 
 # The package, with the base config and the API specifications
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -116,7 +117,9 @@ def create_app() -> App:
     info of the config (with the version of the package, unless set) then
     replaces the stored one. Whether access URLs and object reads need login
     is read from the patched specification, and logged
-    (`access_urls_need_login()`, `object_reads_need_login()`). CORS
+    (`access_urls_need_login()`, `object_reads_need_login()`). Request
+    bodies beyond the limits are refused before they are validated
+    (`drs_filer.request_limits.check_request()`). CORS
     preflight requests are answered before the API operations
     (`answer_cors_preflight()`). The time each request starts is recorded
     before its policies are enforced (`record_request_start()`), so that
@@ -152,6 +155,7 @@ def create_app() -> App:
         object_reads_need_login()
         service_info = RegisterServiceInfo()
         service_info.set_service_info_from_config()
+    app.app.before_request(check_request)
     app.app.before_request(record_request_start)
     app.app.before_request(answer_cors_preflight)
     return app

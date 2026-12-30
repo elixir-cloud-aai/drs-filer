@@ -98,6 +98,30 @@ class BulkRequestTooLarge(PayloadTooLarge):
     pass
 
 
+class ObjectTooLarge(PayloadTooLarge):
+    """Raised for objects that are larger than MongoDB can store (16 MiB)."""
+
+    pass
+
+
+class RequestTooComplex(PayloadTooLarge):
+    """Raised for JSON bodies with more values than allowed.
+
+    The maximum is `custom.requests.max_values` of the config.
+    """
+
+    pass
+
+
+class RequestTooDeep(BadRequest):
+    """Raised for JSON bodies that are nested too deeply.
+
+    The maximum is `drs_filer.request_limits.MAX_DEPTH`.
+    """
+
+    pass
+
+
 # Problem details of exceptions raised in app context, served by FOCA
 # (`exceptions.mapping` in `config.yaml`); exceptions not listed get those of
 # their closest listed base class
@@ -221,5 +245,20 @@ exceptions = {
             "allows (`maxBulkRequestLength`)."
         ),
         "status": 413,
+    },
+    ObjectTooLarge: {
+        "title": "Payload too large",
+        "detail": "The object is too large to be stored.",
+        "status": 413,
+    },
+    RequestTooComplex: {
+        "title": "Payload too large",
+        "detail": "The request body has too many values.",
+        "status": 413,
+    },
+    RequestTooDeep: {
+        "title": "Bad request",
+        "detail": "The request body is nested too deeply.",
+        "status": 400,
     },
 }
