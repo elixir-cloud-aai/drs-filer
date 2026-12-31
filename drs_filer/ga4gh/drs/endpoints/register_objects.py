@@ -29,8 +29,9 @@ CREATED_BY = "_createdBy"
 CREATED_AT = "_createdAt"
 UPDATED_AT = "_updatedAt"
 INTERNAL_FIELDS = (CREATED_BY, CREATED_AT, UPDATED_AT)
-# Error code of MongoDB for documents that are too large (`BSONObjectTooLarge`)
-BSON_OBJECT_TOO_LARGE = 10334
+# Error codes of MongoDB for documents that are too large: to insert
+# (`BSONObjectTooLarge`), and after an update or upsert
+TOO_LARGE_CODES = frozenset({10334, 17419, 17420})
 
 
 class Registration(NamedTuple):
@@ -75,7 +76,7 @@ def _refuse_too_large() -> Iterator[None]:
     except DocumentTooLarge:
         raise ObjectTooLarge from None
     except OperationFailure as error:
-        if error.code == BSON_OBJECT_TOO_LARGE:
+        if error.code in TOO_LARGE_CODES:
             raise ObjectTooLarge from None
         raise
 

@@ -110,6 +110,25 @@ def _without_description(schema: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in schema.items() if key != "description"}
 
 
+def _limits(schema: dict[str, Any]) -> set[str]:
+    """Get the limit that a schema of a field needs, by its type.
+
+    Args:
+        schema: Schema of a field, or of the items of an array.
+
+    Returns:
+        Keywords of the limits; none for enumerations, references and types
+        whose values have a fixed size.
+    """
+    if "enum" in schema:
+        return set()
+    return {
+        "string": {"maxLength"},
+        "array": {"maxItems"},
+        "integer": {"minimum", "maximum"},
+    }.get(schema.get("type", ""), set())
+
+
 def test_drs_spec_vendored_unchanged() -> None:
     """The vendored DRS specification is the published one, unchanged."""
     assert sha256(DRS_SPEC.read_bytes()).hexdigest() == DRS_SPEC_SHA256
@@ -203,6 +222,23 @@ def test_authorization_info_public(
         assert method not in additions["paths"].get(path, {}), operation_id
 
 
+@pytest.mark.parametrize(
+    "name", sorted(set(REGISTER_SCHEMAS) - {"ServiceRegister", "ServiceTypeRegister"})
+)
+def test_register_schema_limits(name: str, additions: dict[str, Any]) -> None:
+    """The schemas of objects limit all strings, arrays and integers.
+
+    But `contents`, which can be nested and is limited by the number of
+    values of request bodies. Only admins post service info, so its schemas
+    have no limits of their own.
+    """
+    for field, schema in additions["components"]["schemas"][name]["properties"].items():
+        if field != "contents":
+            assert _limits(schema) <= set(schema), field
+        items = schema.get("items", {})
+        assert _limits(items) <= set(items), field
+
+
 @pytest.mark.parametrize("name", sorted(REGISTER_SCHEMAS))
 def test_register_schema_follows_spec(
     name: str, drs_spec: dict[str, Any], additions: dict[str, Any]
@@ -210,7 +246,8 @@ def test_register_schema_follows_spec(
     """Registration schemas have the fields of the read schemas.
 
     Without the fields that DRS-Filer sets, with the same types, formats,
-    enumerations, items and required fields, and no other fields.
+    enumerations, items and required fields, and no other fields; besides
+    these, they limit the length of strings and arrays.
     """
     read_name, server_fields = REGISTER_SCHEMAS[name]
     read = drs_spec["components"]["schemas"][read_name]
@@ -234,7 +271,12 @@ def test_register_schema_follows_spec(
             register_ref = register_field.get("$ref") or register_field["items"]["$ref"]
             assert register_ref == f"{read_ref}Register", field
         elif "items" in read_field:
-            assert register_field["items"] == read_field["items"], field
+            items = {
+                key: value
+                for key, value in register_field["items"].items()
+                if key not in _limits(register_field["items"])
+            }
+            assert items == read_field["items"], field
 
 
 def _object_schemas(schema: Any, where: str) -> list[tuple[str, dict[str, Any]]]:

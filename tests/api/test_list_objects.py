@@ -3,7 +3,8 @@
 Pages have at most `pageSize` objects (by default
 `custom.objects.list.default_page_size`, at most
 `custom.objects.list.max_page_size`), newest first, and a `nextPageToken`
-for the next page, unless they are the last one.
+for the next page, unless they are the last one. They end early if their
+objects would exceed `custom.objects.list.max_page_bytes`.
 """
 
 from pathlib import Path
@@ -209,6 +210,30 @@ def test_page_size_capped(overlay: Path, page_size: int) -> None:
     page = _page(client, pageSize=page_size)
     assert [obj["id"] for obj in page["objects"]] == ids[:1:-1]
     assert "nextPageToken" in page
+
+
+@pytest.mark.usefixtures("mongo_client")
+def test_pages_limited_in_bytes(overlay: Path) -> None:
+    """Pages end before the object that exceeds the size, but have one.
+
+    No object is skipped, also if objects are larger than a page may be.
+
+    Args:
+        overlay: Config overlay.
+    """
+    client = _client_with(overlay, max_page_bytes=22000)
+    ids = []
+    for size in (100, 9000, 9000, 100, 12000, 30000, 100):
+        aliases = ["x" * 1000] * (size // 1000)
+        obj = {**drs_object(), "aliases": aliases}
+        ids.append(body(client.post(f"{API}/objects/register", json=obj)))
+    # Newest first; the object of 30 kB has a page of its own
+    assert _all_pages(client, 50) == [
+        ids[6:7],
+        ids[5:6],
+        [ids[4], ids[3]],
+        [ids[2], ids[1], ids[0]],
+    ]
 
 
 @pytest.mark.parametrize("page_size", ["0", "-1", "abc", "1.5", ""])

@@ -1,0 +1,455 @@
+"""App tests of the limits of requests and objects.
+
+Bodies are limited in size (`server.max_content_length`, and
+`custom.requests.max_read_body_size` for requests that read or delete), in
+the number of their values (`custom.requests.max_values`) and in their
+nesting (`MAX_DEPTH`), before they are validated; objects by the registration
+schemas and by what MongoDB can store.
+"""
+
+import io
+import json
+from pathlib import Path
+from typing import Any
+
+import bson
+from flask.testing import FlaskClient
+from pymongo.collection import Collection
+from pymongo.errors import DocumentTooLarge, OperationFailure, WriteError
+import pytest
+import yaml
+
+from drs_filer.app import create_app
+from drs_filer.ga4gh.drs.endpoints.register_objects import TOO_LARGE_CODES
+from drs_filer.request_limits import MAX_DEPTH
+from tests.conftest import USER, admin_client, make_headers
+from tests.mock_data import API, body, drs_object, validate_error
+
+MAX_BODY_SIZE = 1024 * 1024
+MAX_READ_BODY_SIZE = 64 * 1024
+MAX_VALUES = 10000
+MAX_SIZE = 2**63 - 1
+JSON = "application/json"
+# The passport operations, which are public
+PASSPORT_PATHS = ["/objects", "/objects/x", "/objects/access", "/objects/x/access/y"]
+
+
+class CountingStream(io.BytesIO):
+    """Request body that counts the bytes read from it."""
+
+    count = 0
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        """Read from the body.
+
+        Args:
+            size: Maximum number of bytes to read.
+
+        Returns:
+            The bytes read.
+        """
+        data = super().read(size)
+        self.count += len(data)
+        return data
+
+    def readinto(self, buffer: Any, /) -> int:
+        """Read from the body into a buffer.
+
+        Args:
+            buffer: The buffer.
+
+        Returns:
+            Number of bytes read.
+        """
+        count = super().readinto(buffer)
+        self.count += count
+        return count
+
+
+def _chunked(stream: io.BytesIO) -> dict[str, Any]:
+    """Get the arguments of a request whose body has no declared size.
+
+    Args:
+        stream: The body.
+
+    Returns:
+        Arguments of the test client, as Gunicorn passes chunked bodies.
+    """
+    return {
+        "input_stream": stream,
+        "content_type": JSON,
+        "headers": {"Transfer-Encoding": "chunked"},
+        "environ_overrides": {"wsgi.input_terminated": True},
+    }
+
+
+def _nested(levels: int) -> dict[str, Any]:
+    """Get an object whose JSON body has a number of levels.
+
+    Args:
+        levels: Nesting of arrays and objects of the body, an odd number: the
+            object has one, and each level of `contents` two.
+
+    Returns:
+        Request body.
+    """
+    content: dict[str, Any] = {"name": "inner", "id": "x"}
+    for _ in range((levels - 3) // 2):
+        content = {"name": "bundle", "contents": [content]}
+    return {**drs_object(), "contents": [content]}
+
+
+def _with_values(count: int) -> dict[str, Any]:
+    """Get an object whose JSON body has a number of values.
+
+    Args:
+        count: Number of values: each object, array, string and number.
+
+    Returns:
+        Request body.
+    """
+    # The object, its size, time and `contents`; `checksums` has four
+    values = 1 + 1 + 1 + 1 + 4
+    contents: list[dict[str, Any]] = [{"name": "a"}] * ((count - values) // 2)
+    if (count - values) % 2:
+        contents[0] = {"name": "a", "id": "x"}
+    return {
+        "size": 1,
+        "created_time": "2024-06-12T12:58:19Z",
+        "checksums": [{"checksum": "a", "type": "md5"}],
+        "contents": contents,
+    }
+
+
+def _assert_problem(response: Any, status: int, detail: str | None = None) -> None:
+    """Check that a response is an error with problem details.
+
+    Args:
+        response: Response of the test client.
+        status: Expected status code.
+        detail: Expected `detail`, if any.
+    """
+    problem = body(response)
+    assert response.status_code == status, problem
+    validate_error(problem)
+    assert problem["status"] == status
+    if detail is not None:
+        assert problem["detail"] == detail
+
+
+# Requests that anybody may send
+
+
+@pytest.mark.parametrize("path", PASSPORT_PATHS)
+def test_passport_operations_ignore_body(
+    anonymous_client: FlaskClient, path: str
+) -> None:
+    """Passport operations get `501` without reading or parsing the body."""
+    stream = CountingStream(b"{" * MAX_BODY_SIZE)
+    response = anonymous_client.post(
+        f"{API}{path}",
+        input_stream=stream,
+        content_length=MAX_BODY_SIZE,
+        content_type=JSON,
+    )
+    _assert_problem(response, 501)
+    assert stream.count == 0
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("OPTIONS", "/objects"),
+        ("OPTIONS", "/objects/x"),
+        ("GET", "/objects/x"),
+        ("HEAD", "/objects/x"),
+        ("GET", "/service-info"),
+    ],
+)
+def test_large_body_of_read_not_parsed(
+    anonymous_client: FlaskClient, method: str, path: str
+) -> None:
+    """Reads with a body above their limit get `413`, and it isn't read."""
+    stream = CountingStream(b"{" * (MAX_READ_BODY_SIZE + 1))
+    response = anonymous_client.open(
+        f"{API}{path}",
+        method=method,
+        input_stream=stream,
+        content_length=MAX_READ_BODY_SIZE + 1,
+        content_type=JSON,
+    )
+    assert response.status_code == 413
+    if method != "HEAD":
+        _assert_problem(response, 413)
+    assert stream.count == 0
+
+
+def _bulk_body(size: int) -> bytes:
+    """Get a bulk request of a size in bytes.
+
+    Args:
+        size: Size of the body.
+
+    Returns:
+        JSON body, padded with spaces.
+    """
+    return json.dumps({"bulk_object_ids": ["x"]}).encode().ljust(size)
+
+
+@pytest.mark.parametrize("chunked", [False, True])
+def test_read_body_limit(anonymous_client: FlaskClient, chunked: bool) -> None:
+    """Bodies of reads may be as large as the limit, also without a size."""
+    for size, status in ((MAX_READ_BODY_SIZE, 200), (MAX_READ_BODY_SIZE + 1, 413)):
+        data = _bulk_body(size)
+        arguments = (
+            _chunked(io.BytesIO(data))
+            if chunked
+            else {"data": data, "content_type": JSON}
+        )
+        response = anonymous_client.options(f"{API}/objects", **arguments)
+        assert response.status_code == status, body(response)
+
+
+def test_chunked_body_without_app_limit(
+    mongo_client: Any, overlay: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a limit of all bodies, chunked ones of reads are limited still.
+
+    FOCA then doesn't read them, so the app does, up to the limit.
+    """
+    overlay.write_text(yaml.safe_dump({"server": {"max_content_length": None}}))
+    client = create_app().app.test_client()
+    data = _bulk_body(MAX_READ_BODY_SIZE)
+    response = client.options(f"{API}/objects", **_chunked(io.BytesIO(data)))
+    assert response.status_code == 200, body(response)
+    stream = CountingStream(_bulk_body(MAX_BODY_SIZE))
+    response = client.options(f"{API}/objects", **_chunked(stream))
+    _assert_problem(response, 413)
+    assert stream.count <= 2 * MAX_READ_BODY_SIZE
+
+
+def test_delete_body_limited(client: FlaskClient) -> None:
+    """Requests that delete have the lower limit too."""
+    response = client.delete(f"{API}/objects/x", data=b"x" * (MAX_READ_BODY_SIZE + 1))
+    _assert_problem(response, 413)
+
+
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_unknown_path_not_checked(anonymous_client: FlaskClient, method: str) -> None:
+    """Paths that nothing serves get `404`, whatever the body."""
+    response = anonymous_client.open(
+        "/unknown", method=method, data=b"[" * MAX_BODY_SIZE, content_type=JSON
+    )
+    assert response.status_code == 404
+
+
+# Writes
+
+
+def test_write_body_limit(client: FlaskClient) -> None:
+    """Bodies of writes may have 1 MiB by default."""
+    data = json.dumps(drs_object()).encode()
+    for size, status in ((MAX_BODY_SIZE, 200), (MAX_BODY_SIZE + 1, 413)):
+        response = client.post(
+            f"{API}/objects/register", data=data.ljust(size), content_type=JSON
+        )
+        assert response.status_code == status, body(response)
+
+
+def test_values_limit(client: FlaskClient) -> None:
+    """Bodies may have 10000 values by default, and such objects are served."""
+    response = client.post(f"{API}/objects/register", json=_with_values(MAX_VALUES))
+    assert response.status_code == 200, body(response)
+    response = client.get(f"{API}/objects/{body(response)}")
+    assert response.status_code == 200
+    for count in (MAX_VALUES + 1, 3 * MAX_VALUES):
+        response = client.post(f"{API}/objects/register", json=_with_values(count))
+        _assert_problem(response, 413, "The request body has too many values.")
+
+
+def test_values_limit_configurable(mongo_client: Any, overlay: Path) -> None:
+    """Deployments set how many values bodies may have."""
+    overlay.write_text(
+        yaml.safe_dump(
+            {
+                "custom": {
+                    "requests": {"max_values": 50},
+                    "bulk": {"max_request_length": 10},
+                }
+            }
+        )
+    )
+    client = admin_client(create_app())
+    for count, status in ((50, 200), (51, 413)):
+        response = client.post(f"{API}/objects/register", json=_with_values(count))
+        assert response.status_code == status, body(response)
+
+
+def test_depth_limit(client: FlaskClient) -> None:
+    """Objects can be nested up to the limit, and are then served and listed."""
+    deepest = MAX_DEPTH - 1  # objects have an odd number of levels
+    obj = _nested(deepest)
+    response = client.post(f"{API}/objects/register", json=obj)
+    assert response.status_code == 200, body(response)
+    response = client.get(f"{API}/objects/{body(response)}")
+    assert response.status_code == 200
+    assert body(response)["contents"] == obj["contents"]
+    assert client.get(f"{API}/objects").status_code == 200
+    response = client.post(f"{API}/objects/register", json=_nested(deepest + 2))
+    _assert_problem(response, 400, "The request body is nested too deeply.")
+
+
+@pytest.mark.parametrize("depth", [MAX_DEPTH + 1, 5000, 500000])
+def test_deep_arrays_refused(client: FlaskClient, depth: int) -> None:
+    """Bodies nested more deeply than Python can parse get `400`, not `500`."""
+    response = client.post(
+        f"{API}/objects/register", data="[" * depth + "]" * depth, content_type=JSON
+    )
+    _assert_problem(response, 400, "The request body is nested too deeply.")
+
+
+@pytest.mark.parametrize("data", [b"{", b"\xff", b"", b"null", b"1" * 5000])
+def test_invalid_json_refused(client: FlaskClient, data: bytes) -> None:
+    """Bodies that aren't JSON objects are left to the validation (`400`)."""
+    response = client.post(f"{API}/objects/register", data=data, content_type=JSON)
+    _assert_problem(response, 400)
+
+
+# Fields of objects
+
+
+@pytest.mark.parametrize("size", [0, MAX_SIZE])
+def test_size_stored(client: FlaskClient, size: int) -> None:
+    """Sizes up to the largest integer of MongoDB are stored."""
+    response = client.post(
+        f"{API}/objects/register", json={**drs_object(), "size": size}
+    )
+    assert response.status_code == 200, body(response)
+    assert body(client.get(f"{API}/objects/{body(response)}"))["size"] == size
+
+
+@pytest.mark.parametrize("size", [-1, MAX_SIZE + 1, 2**100])
+def test_size_out_of_bounds(client: FlaskClient, size: int) -> None:
+    """Negative sizes, and those that MongoDB can't store, get `400`."""
+    response = client.post(
+        f"{API}/objects/register", json={**drs_object(), "size": size}
+    )
+    _assert_problem(response, 400)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"name": "x" * 1025},
+        {"description": "x" * 10001},
+        {"aliases": ["x"] * 1001},
+        {"aliases": ["x" * 1025]},
+        {"checksums": [{"type": "md5", "checksum": "x"}] * 21},
+        {"access_methods": [{"type": "https"}] * 101},
+    ],
+    ids=["name", "description", "aliases", "alias", "checksums", "access_methods"],
+)
+def test_long_fields_refused(client: FlaskClient, change: dict[str, Any]) -> None:
+    """Fields beyond the limits of the registration schemas get `400`."""
+    response = client.post(f"{API}/objects/register", json={**drs_object(), **change})
+    _assert_problem(response, 400)
+
+
+# Objects that MongoDB can't store
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        DocumentTooLarge("too large"),
+        *(WriteError("too large", code=code) for code in sorted(TOO_LARGE_CODES)),
+    ],
+    ids=["driver", *(str(code) for code in sorted(TOO_LARGE_CODES))],
+)
+@pytest.mark.parametrize("replace", [False, True])
+def test_object_too_large_for_database(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    replace: bool,
+) -> None:
+    """Objects that MongoDB refuses because of their size get `413`.
+
+    Simulated, as the default limits don't allow such objects.
+    """
+    if replace:
+        path = f"{API}/objects/stored"
+        assert client.put(path, json=drs_object()).status_code == 200
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        """Fail as for objects that are too large."""
+        raise error
+
+    method = "replace_one" if replace else "insert_one"
+    monkeypatch.setattr(type(objects), method, fail)
+    response = (
+        client.put(path, json=drs_object())
+        if replace
+        else client.post(f"{API}/objects/register", json=drs_object())
+    )
+    _assert_problem(response, 413, "The object is too large to be stored.")
+
+
+def test_other_database_errors_not_hidden(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Other errors of MongoDB still get `500`."""
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        """Fail for another reason."""
+        raise OperationFailure("not authorized", code=13)
+
+    monkeypatch.setattr(type(objects), "insert_one", fail)
+    response = client.post(f"{API}/objects/register", json=drs_object())
+    _assert_problem(response, 500)
+
+
+@pytest.mark.parametrize("excess", [-8000, 8000, 32000])
+def test_large_object_without_app_limits(
+    mongo_client: Any,
+    overlay: Path,
+    objects: Collection[dict[str, Any]],
+    excess: int,
+) -> None:
+    """With the app's limits raised, MongoDB's own limit gets `413`.
+
+    MongoDB refuses objects that exceed it by less than 16 KiB, PyMongo
+    larger ones. Only with a real MongoDB: the in-memory one has no limit.
+    """
+    if type(objects).__module__.startswith("mongomock"):
+        pytest.skip("needs MongoDB (`MONGODB_TEST_URI`)")
+    overlay.write_text(
+        yaml.safe_dump({"server": {"max_content_length": 32 * 1024 * 1024}})
+    )
+    client = admin_client(create_app())
+    path = f"{API}/objects/stored"
+    assert client.put(path, json=drs_object()).status_code == 200
+    # About 40 KiB, and 1 KiB, per entry
+    contents: list[dict[str, Any]] = [{"name": "x", "drs_uri": ["x" * 2048] * 20}] * 400
+    obj = {**drs_object(), "contents": contents}
+    missing = 16 * 1024 * 1024 + excess - len(bson.encode(obj))
+    contents += [{"name": "x" * 1024}] * (missing // 1050)
+    status = 200 if excess < 0 else 413
+    for response in (
+        client.post(f"{API}/objects/register", json=obj),
+        client.put(path, json=obj),
+    ):
+        assert response.status_code == status, body(response)
+
+
+def test_user_can_register_within_limits(anonymous_client: FlaskClient) -> None:
+    """The limits apply to users who aren't admins in the same way."""
+    headers = make_headers(USER)
+    for obj, status in ((drs_object(), 200), (_with_values(MAX_VALUES + 1), 413)):
+        response = anonymous_client.post(
+            f"{API}/objects/register", json=obj, headers=headers
+        )
+        assert response.status_code == status, body(response)

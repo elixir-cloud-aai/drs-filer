@@ -16,6 +16,7 @@ from drs_filer.custom_config import (
     DrsConfig,
     IdConfig,
     ListConfig,
+    RequestsConfig,
     StatsConfig,
 )
 
@@ -267,6 +268,7 @@ def test_list_config_defaults() -> None:
         {"max_page_size": 10001},
         {"max_page_size": 2**63},
         {"page_size": 10},
+        {"max_page_bytes": 0},
     ],
 )
 def test_list_config_invalid(settings: dict[str, Any]) -> None:
@@ -279,3 +281,41 @@ def test_list_config_invalid(settings: dict[str, Any]) -> None:
     """
     with pytest.raises(ValidationError):
         ListConfig.model_validate(settings)
+
+
+def test_requests_config_defaults() -> None:
+    """Reads may have bodies of 64 KiB, and JSON bodies 10000 values."""
+    config = CustomConfig(**REQUIRED).requests
+    assert config.max_read_body_size == 64 * 1024
+    assert config.max_values == 10000
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"max_read_body_size": 0},
+        {"max_read_body_size": None},
+        {"max_values": -1},
+        {"max_values": True},
+        {"max_depth": 10},
+    ],
+)
+def test_requests_config_invalid(settings: dict[str, Any]) -> None:
+    """Invalid or unknown limits are refused.
+
+    Args:
+        settings: Invalid settings of `custom.requests`.
+    """
+    with pytest.raises(ValidationError):
+        RequestsConfig.model_validate(settings)
+
+
+def test_bulk_maximum_within_values() -> None:
+    """Bulk requests of the maximum length must have an allowed body.
+
+    The body and its list count as values, besides the identifiers.
+    """
+    settings = {**REQUIRED, "bulk": {"max_request_length": 98}}
+    CustomConfig.model_validate({**settings, "requests": {"max_values": 100}})
+    with pytest.raises(ValidationError, match="max_values"):
+        CustomConfig.model_validate({**settings, "requests": {"max_values": 99}})
