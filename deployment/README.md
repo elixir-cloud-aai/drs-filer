@@ -239,12 +239,27 @@ only: by default, the Ingress has no TLS (`https.enabled: false`) and
 serves plain HTTP, so TLS must be terminated in front of the cluster (e.g.,
 by a load balancer); Helm's notes after installing say so.
 
-By default, the app limits request bodies to 10 MiB (FOCA's default; set
-another limit in bytes with `config.server.max_content_length`) and has no
-rate limits, and the chart
-sets none at the proxy: for production, limit both at the ingress controller
-or Gateway (see the library chart's documentation, linked above;
-ingress-nginx limits request bodies to 1 MiB by default).
+The app limits request bodies to 1 MiB, those of requests that read or
+delete to 64 KiB, and JSON bodies to 10000 values, as large requests and
+objects take much CPU time and memory. It has no rate limits, and the chart
+sets no limits at the proxy: for production, set rate limits at the ingress
+controller or Gateway (see the library chart's documentation, linked above).
+An OpenShift Route has no limit of the body size, so that the limits of the
+app are the ones to set there. To register larger objects, raise them in
+`config`, and `drsFiler.resources` with them (see [Request
+limits](https://drs-filer.readthedocs.io/en/latest/configuration/#request-limits)):
+
+```yaml
+config:
+  server:
+    max_content_length: 4194304  # bytes
+  custom:
+    requests:
+      max_values: 50000
+```
+
+A proxy may have a lower limit of its own (ingress-nginx: 1 MiB by default),
+which then needs to be raised too.
 
 ### Forwarded headers
 

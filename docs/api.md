@@ -89,6 +89,10 @@ GA4GH APIs:
 - `pageToken`: the `nextPageToken` of the previous page, to get the next
   one.
 
+Pages can have fewer objects than `pageSize`: a page ends early if its
+objects would exceed 1 MiB in total (`custom.objects.list.max_page_bytes`), so
+follow `nextPageToken` until a page has none.
+
 A page has its `objects`, served as `GET /objects/{object_id}` serves them,
 and a `nextPageToken`, unless it is the last page:
 
@@ -160,6 +164,23 @@ curl -X POST "http://localhost:8080/ga4gh/drs/v1/objects/register" \
     "access_methods": [{"type": "https", "access_url": {"url": "https://example.org/data/sample.bam"}}]
   }'
 ```
+
+Objects have limits, which DRS-Filer adds to those of the DRS specification:
+
+- `size` is a number of bytes from 0 to 2^63 - 1.
+- Arrays: 20 `checksums`, 100 `access_methods` with 50 `headers` each, 1000
+  `aliases`, and 20 `drs_uri`s per entry of `contents`.
+- Strings: 10000 characters for `description`; 8192 for the `url` and each of
+  the `headers` of an access URL; 2048 for each `drs_uri`; 1024 for `name`,
+  each alias, the `id` in `contents` and each `checksum`; 256 for `version`,
+  `mime_type`, `cloud` and `region`; 64 for timestamps and the `type` of
+  checksums.
+
+Objects beyond these get `400 Bad Request`. The request body as a whole is
+limited too, by default to 1 MiB and 10000 values, which also limits the
+number of `contents` (about 2000 entries with a `name`, an `id` and a DRS
+URI), and to 64 levels of nesting; see [Request
+limits](configuration.md#request-limits), also on how to change them.
 
 `POST /objects/register` is the path of the registration endpoint of the
 proposed DRS write extension

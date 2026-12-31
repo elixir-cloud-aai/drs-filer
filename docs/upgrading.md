@@ -3,6 +3,41 @@
 Changes that need action when upgrading from earlier versions of the
 repository's default branch, newest first.
 
+## Limits of requests and objects
+
+!!! warning "Breaking changes"
+    Request bodies are limited to 1 MiB (before: 10 MiB) and 10000 values,
+    and the fields of objects in their length. Pages of `GET /objects` can
+    have fewer objects than `pageSize` before the last page.
+
+Large requests and objects could take the service down (#162; see [Request
+limits](configuration.md#request-limits)). Check deployments and clients:
+
+- **Larger objects:** registrations beyond the limits get `413 Payload Too
+  Large` or `400 Bad Request` (see [Registering
+  objects](api.md#registering-objects)). If you register such objects, for
+  example bundles with thousands of `contents`, raise the limits before
+  upgrading, and the CPU and memory of the app with them.
+- **Objects stored before** aren't checked: they are served as before,
+  whatever their size. Find those that are expensive to read, for example with
+  `mongosh`, and register them again with less metadata, or delete them:
+
+    ```javascript
+    db.getSiblingDB("drsStore").objects.find(
+      {$expr: {$gt: [{$bsonSize: "$$ROOT"}, 1048576]}}, {id: 1}
+    )
+    ```
+
+    Objects with a negative `size`, which are no longer accepted, falsify the
+    total size in the service info; find them with `{size: {$lt: 0}}`.
+- **Object list:** clients of `GET /objects` that stop at the first page with
+  fewer objects than `pageSize` must follow `nextPageToken` until a page has
+  none.
+- **Passport operations** answer `501 Not Implemented` to all requests, also
+  those with an invalid body, which got `400 Bad Request` before.
+- **Overlays:** if you raised `custom.bulk.max_request_length` to more than
+  9998, raise `custom.requests.max_values` too, or the app doesn't start.
+
 ## Reserved identifiers
 
 !!! warning "Breaking changes"
@@ -231,11 +266,9 @@ and clients:
     namespace-subjects` (see the migration guide). Clients and scripts of
     the permissions API must name users namespaced too.
 
-- **Request size limit:** request bodies are limited to 10 MiB by default
-  (`server.max_content_length`, which DRS-Filer didn't set; see [Request size
-  limit](configuration.md#request-size-limit)): larger objects or service
-  info get `413 Payload Too Large`. Set a larger limit in an overlay if
-  needed.
+- **Request size limit:** request bodies are limited (`413 Payload Too
+  Large`), by FOCA to 10 MiB by default, and by DRS-Filer to less since (see
+  [Limits of requests and objects](#limits-of-requests-and-objects)).
 - **Token before body:** writes without a valid token get `401
   Unauthorized` also if their body is larger than the limit, as the token is
   checked before the body is read.
