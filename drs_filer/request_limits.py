@@ -75,9 +75,9 @@ def check_request() -> None:
         drs_filer.errors.exceptions.RequestTooDeep: The JSON body is nested
             too deeply.
         drs_filer.errors.exceptions.BulkRequestTooLarge: The JSON body of a
-            bulk request has too many values.
+            bulk request has too many values, and too many identifiers.
         drs_filer.errors.exceptions.RequestTooComplex: The JSON body of
-            another request has too many values.
+            another request, or other fields of it, have too many values.
     """
     if request.url_rule is None:
         return
@@ -93,7 +93,10 @@ def check_request() -> None:
     try:
         _check_json(max_values)
     except RequestTooComplex:
-        if operation == BULK_OPERATION:
+        # Not if other fields have the values: fewer identifiers wouldn't help
+        if operation == BULK_OPERATION and _too_many_ids(
+            custom.bulk.max_request_length
+        ):
             raise BulkRequestTooLarge from None
         raise
 
@@ -117,6 +120,20 @@ def _check_size(limit: int) -> None:
         size = len(request.get_data())
     if size > limit:
         raise PayloadTooLarge
+
+
+def _too_many_ids(maximum: int) -> bool:
+    """Check whether a bulk request has more identifiers than allowed.
+
+    Args:
+        maximum: Maximum number of identifiers.
+
+    Returns:
+        Whether the parsed body has a list of more identifiers.
+    """
+    data = request.get_json(silent=True)
+    object_ids = data.get("bulk_object_ids") if isinstance(data, dict) else None
+    return isinstance(object_ids, list) and len(object_ids) > maximum
 
 
 def _check_json(max_values: int) -> None:
