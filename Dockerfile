@@ -7,10 +7,10 @@ FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada
 ##### BASE IMAGE #####
 ## Pinned by digest, so that rebuilds use the same base image. The image of
 ## the locked FOCA release, whose tag names it (checked by
-## `tests/test_image_build.py`), with Python 3.12. It has no pip, no build
+## `tests/test_image_build.py`), with Python 3.13. It has no pip, no build
 ## tools (compilers, headers, Git, curl, jq), and runs as a non-root user
 ## (UID 1000, group 0)
-FROM elixircloud/foca:0.25.0-py3.12@sha256:554e3ebaeda2b3343177657510f7fa8374452b3dd71782583365e932c658ed32 AS base
+FROM elixircloud/foca:0.25.0-py3.13@sha256:22a5fbd01a67a0bf22f3c4ececd3ba400de78e38788f2522446e1484ced54c3e AS base
 
 ##### BUILD #####
 ## Build the app's wheel, in a stage of its own, so that the image doesn't

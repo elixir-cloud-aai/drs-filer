@@ -212,7 +212,7 @@ admins do everything. Check deployments and clients:
     The permissions API refuses users that no trusted issuer has.
 
 DRS-Filer is upgraded from FOCA 0.23 to FOCA 0.25 (#152), on the FOCA image
-`elixircloud/foca:0.25.0-py3.12` (Python 3.12, as before), which has the
+`elixircloud/foca:0.25.0-py3.13` (Python 3.13, before: 3.12), which has the
 Debian security updates of glibc (CVE-2026-136270), OpenSSL
 (CVE-2026-107494, CVE-2026-124709) and shadow-utils (CVE-2026-150246). The
 locked wcmatch is updated to 13.0.2 (CVE-2026-141598), as in that image. See

@@ -44,7 +44,7 @@ always resolves to the latest version, and a DOI badge to the README.
 ## Python guidelines
 
 The app targets one Python version, that of the base image in the
-`Dockerfile` (3.12): it is the minimum of `requires-python` in
+`Dockerfile` (3.13): it is the minimum of `requires-python` in
 `pyproject.toml`, the target of ruff and mypy, and the version of CI and Read
 the Docs. Code, docstring and comment style follow the [Google Python Style
 Guide](https://google.github.io/styleguide/pyguide.html). Most of the

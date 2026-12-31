@@ -104,7 +104,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       # The tag (annotated, signature verified by GitHub, pointing to the
       # commit of the run, a release version), the commit (on `main`, CI
       # passed for a push of it to `dev`, before it moved to `main`; re-runs
@@ -378,7 +378,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - name: Check image digest
         run: |
           if [[ ! "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then

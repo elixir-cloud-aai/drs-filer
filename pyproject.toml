@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 [tool.ruff]
 line-length = 88
 # The Python of the base image (`Dockerfile`)
-target-version = "py312"
+target-version = "py313"
 
 [tool.ruff.lint]
 # The rule set shared by FOCA and FOCA apps: FOCA's rules plus `G` and `S`;
@@ -53,7 +53,7 @@ convention = "google"
 
 [tool.mypy]
 files = ["drs_filer", "docs/hooks.py", "scripts", "tests"]
-python_version = "3.12"
+python_version = "3.13"
 # Complete type hints: all functions annotated, generic types parametrized
 # (instead of ruff's `ANN` rules, which report missing hints only, without
 # checking them)
@@ -110,11 +110,11 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Bio-Informatics",
     "Natural Language :: English",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
 ]
 # The Python version of the base image in the `Dockerfile`, the only one the
 # app is tested with
-requires-python = ">=3.12"
+requires-python = ">=3.13"
 description = "GA4GH Data Repository Service (DRS) implementation by ELIXIR On-Cloud"
 license = "Apache-2.0"
 dynamic = ["version"]

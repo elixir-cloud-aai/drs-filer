@@ -140,7 +140,7 @@ target/
 .ipynb_checkpoints
 
 # pyenv
-.python-version
+# Not ignored here: `.python-version`, the version of the development setup
 
 # celery beat schedule file
 celerybeat-schedule
