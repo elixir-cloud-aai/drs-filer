@@ -323,16 +323,17 @@ def test_passport_posts_without_token(anonymous_client: FlaskClient, path: str) 
     assert response.status_code == 501
 
 
-def _docs_example(title: str) -> dict[str, Any]:
-    """Get a YAML example of `docs/access-control.md` by its title.
+def _docs_example(title: str, page: str = "access-control.md") -> dict[str, Any]:
+    """Get a YAML example of a page of the docs by its title.
 
     Args:
         title: Title of the code block (`title="..."`).
+        page: File of the page in `docs/`.
 
     Returns:
         The example.
     """
-    text = (ROOT / "docs" / "access-control.md").read_text()
+    text = (ROOT / "docs" / page).read_text()
     block = text.split(f'```yaml title="{title}"\n', 1)[1].split("```", 1)[0]
     example: dict[str, Any] = yaml.safe_load(block)
     return example

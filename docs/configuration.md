@@ -57,8 +57,11 @@ show the invalid value.
 
 ## Deployment configuration
 
-Writes need an access token of an admin (see [Access
-control](access-control.md)). DRS-Filer works with any OpenID Connect
+Writes need an access token: any authenticated user can register objects, and
+owns them; owners and admins change them; and only admins list the objects
+and post the service info (see [Access control](access-control.md), and
+[Who may register objects](#who-may-register-objects) to restrict
+registering). DRS-Filer works with any OpenID Connect
 provider that issues access tokens as per [RFC
 9068](https://www.rfc-editor.org/rfc/rfc9068) (JWTs). The identity provider,
 its claims and the groups mapped to the role `admin` are deployment
@@ -83,7 +86,8 @@ the app refuses to start (and the chart refuses to render):
   admins (values of the group claim, see
   [Admins](access-control.md#admins)), or
   `security.access_control.require_admin: false` to run without admins
-  (nobody can write then).
+  (users can still register objects and change their own then, but nobody
+  can change those of others, list the objects or post the service info).
 
 For example:
 
@@ -120,12 +124,47 @@ Notes:
 
 The policy rules (`security.access_control.policies`, see FOCA's [access
 control](https://foca.readthedocs.io/en/latest/access-control/#configuring-policies))
-say what each role may do. The base config has none, so only admins can
-write; they are named, so that an overlay can add, change or remove single
-rules by name (FOCA's [named
+say what each role may do. The base config lets any authenticated user
+register objects (`register-objects`) and get access URLs, and gives owners
+and maintainers of objects their rights (see [Roles on
+objects](access-control.md#roles-on-objects)); admins can do everything
+without a rule. The rules are named, so that an overlay can add, change or
+remove single rules by name (FOCA's [named
 entries](https://foca.readthedocs.io/en/latest/configuration/#named-entries)).
 Settings for specific identity providers belong to the documentation of the
 deployment, not here.
+
+### Who may register objects
+
+By default, every user with an accepted token can register objects, under any
+free identifier. If you don't trust all users of your identity provider, for
+example of a broad community login, restrict registering in your overlay (or
+the Helm chart's `config` value) before you make the service public. To let
+only the members of a group register objects (and admins), map the group to a
+role of your own, and replace the rule `register-objects` with one for that
+role:
+
+```yaml title="registrants.yaml"
+security:
+  access_control:
+    group_mapping:
+      drs-admins: admin
+      drs-registrants: registrant
+    policies:
+      register-objects: [p, registrant, /ga4gh/drs/v1/objects/register, POST]
+```
+
+To let only admins register objects, remove the rule:
+
+```yaml
+security:
+  access_control:
+    policies:
+      register-objects: null
+```
+
+The rule also applies to `PUT /objects/{object_id}` with an identifier that
+isn't in use. Users who own objects keep their rights on them.
 
 ### User identifiers
 
@@ -377,15 +416,16 @@ Docker Compose uses the overlay
 (host name `localhost`, i.e., `self_uri`s `drs://localhost/<id>`; a
 fictitious token issuer, tokens for
 any audience, and no admins required, so that the app starts, but nobody
-can write until you set your identity provider and admin group, or disable
-authentication, see [Running without
+can get a valid token, and so write, until you set your identity provider, or
+disable authentication, see [Running without
 authentication](development.md#running-without-authentication)). If your
 overlay sets your own identity provider, also set
 `security.auth.audience` (your client ID) and
 `security.auth.verify_audience: True`, as `config.dev.yaml` accepts tokens
 for any audience, i.e., also those issued for other apps of that provider,
 and map an admin group (`security.access_control.group_mapping`), as it
-requires none. To use your own overlays instead, set
+requires none. Any user of that provider can register objects then, see [Who
+may register objects](#who-may-register-objects). To use your own overlays instead, set
 `DRS_FILER_CONFIG_OVERLAY` on the host to their paths in the container, and
 mount them in a `docker-compose.override.yaml`, e.g.:
 
