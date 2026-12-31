@@ -350,7 +350,7 @@ class RequestsConfig(FOCABaseConfig):
         20000
     """
 
-    max_read_body_size: PositiveInteger = 64 * 1024
+    max_read_body_size: PositiveInteger = 128 * 1024
     max_values: PositiveInteger = 10000
 
 

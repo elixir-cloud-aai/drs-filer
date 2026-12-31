@@ -284,9 +284,9 @@ def test_list_config_invalid(settings: dict[str, Any]) -> None:
 
 
 def test_requests_config_defaults() -> None:
-    """Reads may have bodies of 64 KiB, and JSON bodies 10000 values."""
+    """Reads may have bodies of 128 KiB, and JSON bodies 10000 values."""
     config = CustomConfig(**REQUIRED).requests
-    assert config.max_read_body_size == 64 * 1024
+    assert config.max_read_body_size == 128 * 1024
     assert config.max_values == 10000
 
 

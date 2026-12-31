@@ -426,6 +426,15 @@ def test_deployment() -> None:
     assert "serviceAccountName" not in spec
 
 
+def test_body_size_limit_of_base_config() -> None:
+    """The chart passes the app's default size limit to the library chart."""
+    helpers = (CHART / "templates" / "_helpers.tpl").read_text()
+    match = re.search(r"^maxContentLength: (\d+)$", helpers, re.MULTILINE)
+    assert match
+    config = yaml.safe_load((ROOT / "drs_filer" / "config.yaml").read_text())
+    assert int(match[1]) == config["server"]["max_content_length"]
+
+
 def test_image() -> None:
     """The image is tagged with `appVersion` (`dev`), unless a tag is set."""
     app = container(render())

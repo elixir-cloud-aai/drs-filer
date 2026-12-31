@@ -12,7 +12,9 @@ their body is read. This module limits what is left (`check_request()`):
   without parsing or validating their body;
 - JSON bodies are limited in the number of their values
   (`custom.requests.max_values`), which determines how long they take to
-  validate, and objects to serve, and in their nesting (`MAX_DEPTH`).
+  validate, and objects to serve, and in their nesting (`MAX_DEPTH`). Those of
+  requests that read or delete can have no more values than a bulk request of
+  the maximum length (`custom.bulk.max_request_length`) needs.
 """
 
 from collections.abc import Callable
@@ -22,6 +24,7 @@ from flask import request
 from foca.api.routes import match
 
 from drs_filer.errors.exceptions import (
+    BulkRequestTooLarge,
     PayloadTooLarge,
     RequestTooComplex,
     RequestTooDeep,
@@ -45,6 +48,11 @@ PASSPORT_OPERATIONS: dict[str, Callable[..., NoReturn]] = {
     "PostAccessURL": PostAccessURL,
     "PostObject": PostObject,
 }
+# Operation (`operationId`) of bulk requests
+BULK_OPERATION = "OptionsBulkObject"
+# Values that a bulk request may have besides the identifiers: the body, the
+# list of identifiers and a few fields that the operation ignores
+BULK_OTHER_VALUES = 10
 # Maximum nesting of arrays and objects in JSON bodies: MongoDB supports 100
 # levels, and validation is recursive, so that Python's recursion limit is
 # reached at a few hundred. Each bundle in the `contents` of a bundle takes two
@@ -66,18 +74,28 @@ def check_request() -> None:
             that reads or deletes is too large.
         drs_filer.errors.exceptions.RequestTooDeep: The JSON body is nested
             too deeply.
-        drs_filer.errors.exceptions.RequestTooComplex: The JSON body has too
-            many values.
+        drs_filer.errors.exceptions.BulkRequestTooLarge: The JSON body of a
+            bulk request has too many values.
+        drs_filer.errors.exceptions.RequestTooComplex: The JSON body of
+            another request has too many values.
     """
     if request.url_rule is None:
         return
     found = match(request.path, request.method)
-    if found is not None and found.route.operation_id in PASSPORT_OPERATIONS:
-        PASSPORT_OPERATIONS[found.route.operation_id]()
-    limits = get_custom_config().requests
+    operation = None if found is None else found.route.operation_id
+    if operation in PASSPORT_OPERATIONS:
+        PASSPORT_OPERATIONS[operation]()
+    custom = get_custom_config()
+    max_values = custom.requests.max_values
     if request.method not in WRITE_METHODS:
-        _check_size(limits.max_read_body_size)
-    _check_json(limits.max_values)
+        _check_size(custom.requests.max_read_body_size)
+        max_values = min(max_values, custom.bulk.max_request_length + BULK_OTHER_VALUES)
+    try:
+        _check_json(max_values)
+    except RequestTooComplex:
+        if operation == BULK_OPERATION:
+            raise BulkRequestTooLarge from None
+        raise
 
 
 def _check_size(limit: int) -> None:

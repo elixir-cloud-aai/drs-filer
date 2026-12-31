@@ -305,9 +305,12 @@ custom:
     # "Request limits" in `docs/configuration.md`)
     requests:
         # Maximum size in bytes of the bodies of requests that read or delete,
-        # which anybody may send (64 KiB); only `OPTIONS /objects` takes one
-        max_read_body_size: 65536
+        # which anybody may send (128 KiB); only `OPTIONS /objects` takes one,
+        # with up to `bulk.max_request_length` identifiers. By default, 100
+        # identifiers of 1000 characters fit
+        max_read_body_size: 131072
         # Maximum number of values of a JSON body (each object, array, string,
         # number, boolean and `null`), which determines how long an object
-        # takes to validate and to serve
+        # takes to validate and to serve. Requests that read or delete may
+        # have only as many as a bulk request of the maximum length
         max_values: 10000

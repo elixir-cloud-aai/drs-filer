@@ -3,8 +3,8 @@ Settings of the app for the templates of the library chart foca-common (see
 `foca-common.checkSettings` and "Helm library chart" in FOCA's docs), as
 YAML; the templates are called with a dict of the root context (`root`) and
 these settings (`settings`). They follow the base config in the image
-(`drs_filer/config.yaml`): no size limit of request bodies of its own
-(FOCA's default of 10 MiB applies), its token issuers
+(`drs_filer/config.yaml`): its size limit of request bodies
+(`server.max_content_length`: `maxContentLength`), its token issuers
 (so the library requires an audience, global or of each issuer:
 `requireAudience`), its access control, enabled and enforced with admins
 required (so the library refuses to render what the app would refuse on
@@ -20,6 +20,7 @@ whichever template Helm renders first.
 {{- define "drs-filer.settings" -}}
 {{- include "drs-filer.validate" . -}}
 valuesKey: drsFiler
+maxContentLength: 1048576
 requireAudience: true
 requireAccessControl: true
 mongodb:
