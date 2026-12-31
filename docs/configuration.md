@@ -246,24 +246,14 @@ custom:
 `max_values` must be larger than the bulk maximum
 (`custom.bulk.max_request_length`) by at least 2, or the app doesn't start.
 If you raise the bulk maximum, also raise `max_read_body_size` if the
-identifiers wouldn't fit: by default, 100 identifiers of 1000 characters do. MongoDB stores objects of up to 16 MiB; larger ones
-get `413 Payload Too Large`, whatever the limits. The lengths of the fields of
-objects are part of the API specification: change them with a [patch of the
+identifiers wouldn't fit: by default, 100 identifiers of 1000 characters do.
+MongoDB stores objects of up to 16 MiB; larger ones get `413 Payload Too
+Large`, whatever the limits. The lengths of the fields of objects are part of the API specification: change them with a [patch of the
 specification](https://foca.readthedocs.io/en/latest/configuration/api/#patching-specifications).
-For example, to allow 2000 aliases, mount this file into the container:
-
-```yaml
-components:
-  schemas:
-    DrsObjectRegister:
-      properties:
-        aliases:
-          maxItems: 2000
-```
-
-Then add it to the patches in an overlay. The list replaces that of the base
-config, so keep its patch: without it, access URLs are public (see [Requiring
-login for reads](access-control.md#requiring-login-for-reads)):
+For example, to allow 2000 aliases, add a patch to an overlay (or to the Helm
+chart's `config` value). The list replaces that of the base config, so keep its
+patch: without it, access URLs are public (see [Requiring login for
+reads](access-control.md#requiring-login-for-reads)):
 
 ```yaml
 api:
@@ -271,7 +261,12 @@ api:
     drs:
       patches:
         - api/patches/login-for-access-urls.yaml
-        - /etc/drs-filer/more-aliases.yaml
+        - components:
+            schemas:
+              DrsObjectRegister:
+                properties:
+                  aliases:
+                    maxItems: 2000
 ```
 
 The limits apply to new requests: objects that were registered before with

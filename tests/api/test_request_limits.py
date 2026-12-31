@@ -258,6 +258,14 @@ def test_long_bulk_request_refused(anonymous_client: FlaskClient, count: int) ->
     )
 
 
+def test_bulk_request_with_other_values_refused(anonymous_client: FlaskClient) -> None:
+    """Too many values of other fields aren't reported as identifiers."""
+    response = anonymous_client.options(
+        f"{API}/objects", json={"bulk_object_ids": ["x"], "passports": ["y"] * 200}
+    )
+    _assert_problem(response, 413, "The request body has too many values.")
+
+
 def test_values_of_reads_not_validated(
     anonymous_client: FlaskClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -482,24 +490,18 @@ def test_field_limits(client: FlaskClient, field: str) -> None:
         assert response.status_code == status, (length, body(response))
 
 
-def test_field_limits_patched(mongo_client: Any, overlay: Path, tmp_path: Path) -> None:
+def test_field_limits_patched(mongo_client: Any, overlay: Path) -> None:
     """Deployments change the limits of fields with a patch, as documented.
 
-    The patch is the example of "Request limits" in `docs/configuration.md`,
-    added to that of the base config.
+    The overlay is the example of "Request limits" in `docs/configuration.md`.
     """
     docs = (ROOT / "docs" / "configuration.md").read_text()
-    examples = [
-        yaml.safe_load(text)
+    (example,) = [
+        text
         for text in re.findall(r"^```yaml\n(.*?)^```", docs, re.MULTILINE | re.DOTALL)
-        if "maxItems" in text or "more-aliases" in text
+        if "maxItems" in text
     ]
-    patch, config = examples
-    path = tmp_path / "more-aliases.yaml"
-    path.write_text(yaml.safe_dump(patch))
-    patches = config["api"]["specs"]["drs"]["patches"]
-    patches[patches.index("/etc/drs-filer/more-aliases.yaml")] = str(path)
-    overlay.write_text(yaml.safe_dump(config))
+    overlay.write_text(example)
     client = admin_client(create_app())
     for count, status in ((2000, 200), (2001, 400)):
         response = client.post(
