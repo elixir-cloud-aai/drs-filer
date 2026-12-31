@@ -236,6 +236,23 @@ def test_main_unreadable(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> 
     assert captured.err.startswith("::error::Can't read the notes: ")
 
 
+def test_main_symbolic_link(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Valid notes that are, or are behind, a symbolic link are rejected."""
+    folder = tmp_path.resolve() / "notes"
+    folder.mkdir()
+    (folder / "0.3.0.md").write_text(CURATED, encoding="utf-8")
+    link = folder / "0.4.0.md"
+    link.symlink_to("0.3.0.md")
+    linked_folder = folder.parent / "linked"
+    linked_folder.symlink_to("notes")
+    for notes in (link, linked_folder / "0.3.0.md"):
+        assert release_notes.main(["check", str(notes)]) == 1
+        assert capsys.readouterr().err == (
+            f"::error file={notes}::The notes must be a regular file, not a"
+            " symbolic link\n"
+        )
+
+
 def test_script(tmp_path: Path) -> None:
     """The script runs as the release workflow calls it."""
     notes = tmp_path / "0.3.0.md"

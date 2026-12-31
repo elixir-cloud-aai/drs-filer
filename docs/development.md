@@ -616,7 +616,10 @@ from GitHub's
 [generate-notes](https://docs.github.com/en/rest/releases/releases#generate-release-notes-content-for-a-release)
 API, for the changes since the highest lower version with a published release
 or, without one, the highest lower version tag (pre-releases included, except,
-for a stable release, its own pre-releases). Generated notes in an unexpected
+for a stable release, its own pre-releases); without either, as for the first
+release, GitHub picks the start. If the first release fails after its tag was
+pushed, the release that replaces it starts at the failed tag, so list the
+earlier changes in its curated notes. Generated notes in an unexpected
 format (without the `**Full Changelog**` line) are kept as they are, with a
 warning, as the image is published by then. Curated notes are published as
 written, so the release workflow fails if they are missing, contain `TODO` or
@@ -630,7 +633,7 @@ above). The shared action checks the notes again, but only once the tag is
 pushed, so the script must reject all that the action rejects: when a new
 release of the action changes its pattern for relative links, change
 `SHARED_RELATIVE` in the script, too (a test fails when the pin moves, as a
-reminder). The notes must be a regular file, not a symbolic link, which the
+reminder). The script also rejects notes that are a symbolic link, which the
 action would follow.
 
 Relative links, e.g., `../upgrading.md#service-info`, work in the docs built from
@@ -649,7 +652,9 @@ Maintainers: the workflows rely on these repository settings:
 
 - environment `dev-images`, limited to branch `dev`;
 - environment `release`, with a required reviewer, "Prevent self-review"
-  and a deployment policy that allows only tags `v*`;
+  and a deployment policy that allows only tags `v*`: create it before the
+  first tag, as GitHub otherwise creates it on the first run, without any
+  protection;
 - the Docker Hub secrets (`DOCKERHUB_LOGIN`, `DOCKERHUB_TOKEN`) only in the
   two environments, not as repository secrets;
 - for Pubgrade (optional, see above): the organization variable

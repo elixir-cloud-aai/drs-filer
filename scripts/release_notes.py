@@ -490,8 +490,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             process if `None`.
 
     Returns:
-        The exit status: 0 on success, 1 if the curated notes have findings or
-        can't be read.
+        The exit status: 0 on success, 1 if the curated notes have findings,
+        can't be read, or are (or are behind) a symbolic link.
     """
     parser = argparse.ArgumentParser(description="Check curated release notes.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -503,6 +503,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         curated = notes.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
         print(f"::error::Can't read the notes: {error}", file=sys.stderr)
+        return 1
+    # The shared action would follow the link, next to its token
+    if notes.resolve() != Path.cwd() / notes:
+        print(
+            f"::error file={notes}::The notes must be a regular file, not a"
+            " symbolic link",
+            file=sys.stderr,
+        )
         return 1
     findings = check(curated)
     for finding in findings:

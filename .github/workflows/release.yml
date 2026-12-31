@@ -247,7 +247,9 @@ jobs:
     needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Docker Hub secrets (required reviewer)
+    # Docker Hub secrets (required reviewer). Create the environment before the
+    # first tag: if it is missing, GitHub creates it on the first run,
+    # unprotected and without the secrets
     environment: release
     permissions:
       contents: read
