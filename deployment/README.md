@@ -240,7 +240,7 @@ serves plain HTTP, so TLS must be terminated in front of the cluster (e.g.,
 by a load balancer); Helm's notes after installing say so.
 
 The app limits request bodies to 1 MiB, those of requests that read or
-delete to 64 KiB, and JSON bodies to 10000 values, as large requests and
+delete to 128 KiB, and JSON bodies to 10000 values, as large requests and
 objects take much CPU time and memory. It has no rate limits, and the chart
 sets no limits at the proxy: for production, set rate limits at the ingress
 controller or Gateway (see the library chart's documentation, linked above).

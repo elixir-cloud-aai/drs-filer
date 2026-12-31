@@ -26,8 +26,7 @@ the formats of URLs (`uri`) and timestamps (`date-time`, RFC 3339, e.g.,
 `2026-01-01T00:00:00Z`). Request bodies of DRS-Filer's endpoints
 (registration, service info) with fields that the specification doesn't
 define are rejected; those of the [passport `POST`
-endpoints](#passport-post-endpoints) follow the DRS schemas, which allow
-other fields.
+endpoints](#passport-post-endpoints) aren't validated.
 
 Reads (the `GET` endpoints), the service info, the API specification and
 the Swagger UI are public, except the object list (`GET /objects`), which
@@ -292,11 +291,10 @@ DRS-Filer doesn't implement them. They answer `501 Not Implemented`, with
 problem details whose `detail` links to this section, to every client and
 without checking credentials. They stay in the served specification, so
 that clients get a defined answer instead of `405 Method Not Allowed`. The
-request bodies are still validated, so a malformed one gets `400 Bad
-Request`. DRS-Filer doesn't log request bodies, which here carry
-credentials; only at log level `DEBUG`, the reason for rejecting a
-malformed body may quote the rejected value (the console handler of the
-shipped config logs from `INFO`).
+request bodies, which carry credentials here, are neither parsed nor
+validated, so that nothing of them is logged. Only bodies above the general
+size limit get `413 Payload Too Large` (see [Request
+limits](configuration.md#request-limits)).
 
 They go against REST semantics and OAuth 2.0 practice:
 

@@ -7,7 +7,9 @@ repository's default branch, newest first.
 
 !!! warning "Breaking changes"
     Request bodies are limited to 1 MiB (before: 10 MiB) and 10000 values,
-    and the fields of objects in their length. Pages of `GET /objects` can
+    those of requests that read or delete to 128 KiB
+    (`custom.requests.max_read_body_size`), and the fields of objects in
+    their length. Pages of `GET /objects` can
     have fewer objects than `pageSize` before the last page.
 
 Large requests and objects could take the service down (#162; see [Request
@@ -16,15 +18,19 @@ limits](configuration.md#request-limits)). Check deployments and clients:
 - **Larger objects:** registrations beyond the limits get `413 Payload Too
   Large` or `400 Bad Request` (see [Registering
   objects](api.md#registering-objects)). If you register such objects, for
-  example bundles with thousands of `contents`, raise the limits before
-  upgrading, and the CPU and memory of the app with them.
+  example bundles with thousands of `contents`, raise the limits in the same
+  step as the upgrade (earlier versions don't start with
+  `custom.requests`), and the CPU and memory of the app with them.
 - **Objects stored before** aren't checked: they are served as before,
-  whatever their size. Find those that are expensive to read, for example with
-  `mongosh`, and register them again with less metadata, or delete them:
+  whatever their size. Find those that may be expensive to read, for example
+  with `mongosh`, and register the ones with thousands of values (for example
+  `contents` or `aliases`) again with less metadata, or delete them. Reads take
+  as long as an object has values, not bytes, so the query lists all objects
+  above 100 KiB, also some that are cheap to read:
 
     ```javascript
     db.getSiblingDB("drsStore").objects.find(
-      {$expr: {$gt: [{$bsonSize: "$$ROOT"}, 1048576]}}, {id: 1}
+      {$expr: {$gt: [{$bsonSize: "$$ROOT"}, 102400]}}, {id: 1}
     )
     ```
 
@@ -33,10 +39,12 @@ limits](configuration.md#request-limits)). Check deployments and clients:
 - **Object list:** clients of `GET /objects` that stop at the first page with
   fewer objects than `pageSize` must follow `nextPageToken` until a page has
   none.
-- **Passport operations** answer `501 Not Implemented` to all requests, also
-  those with an invalid body, which got `400 Bad Request` before.
+- **Passport operations** answer `501 Not Implemented` also to requests with an
+  invalid body, which got `400 Bad Request` before.
 - **Overlays:** if you raised `custom.bulk.max_request_length` to more than
-  9998, raise `custom.requests.max_values` too, or the app doesn't start.
+  9998, raise `custom.requests.max_values` too, or the app doesn't start. If
+  you raised it at all, also raise `custom.requests.max_read_body_size` if
+  that many identifiers don't fit into 128 KiB, or longer requests get `413`.
 
 ## Reserved identifiers
 
