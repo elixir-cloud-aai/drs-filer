@@ -2,7 +2,8 @@
 
 Zenodo archives each GitHub release with the `CITATION.cff` of the tagged
 commit, so `version` and `date-released` are set before the release is
-tagged, and the release workflow is to check them (`check`). Errors are
+tagged. The release workflow checks them with the shared action
+`check-release`; `check` does the same before the tag is pushed. Errors are
 printed as GitHub annotations to standard error.
 
 Commands:
