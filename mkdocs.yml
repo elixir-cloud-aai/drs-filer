@@ -109,4 +109,6 @@ nav:
   - Development: development.md
   - Contributing: contributing/index.md
   - API reference: reference.md
-  - Changelog: changelog.md
+  - Changelog:
+      - changelog.md
+      - "0.2.0": releases/0.2.0.md
