@@ -150,8 +150,8 @@ into the version of DRS-Filer that wrote the backup, or a later one (see
 
 The
 [`Dockerfile`](https://github.com/elixir-cloud-aai/drs-filer/blob/dev/Dockerfile)
-builds the image on FOCA's image (`elixircloud/foca:0.25.0-py3.12`, with the
-FOCA release that `uv.lock` locks, Python 3.12), pinned by digest:
+builds the image on FOCA's image (`elixircloud/foca:0.25.0-py3.13`, with the
+FOCA release that `uv.lock` locks, Python 3.13), pinned by digest:
 
 - **Locked installs**: the runtime dependencies and the build requirements
   (dependency group `build-system` of `pyproject.toml`) are installed at the

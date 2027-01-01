@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from typing import Any
 
 import pytest
@@ -1277,6 +1278,22 @@ def test_python_of_image() -> None:
     ]
     assert versions
     assert set(versions) == {match[1]}
+
+
+def test_python_of_tools() -> None:
+    """The package, its tools, the docs and development use the image's Python."""
+    match = re.search(r"-py(\d+)\.(\d+)@", (ROOT / "Dockerfile").read_text())
+    assert match
+    version = f"{match[1]}.{match[2]}"
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    assert project["project"]["requires-python"] == f">={version}"
+    assert project["tool"]["ruff"]["target-version"] == f"py{match[1]}{match[2]}"
+    assert project["tool"]["mypy"]["python_version"] == version
+    classifiers = project["project"]["classifiers"]
+    assert f"Programming Language :: Python :: {version}" in classifiers
+    assert (ROOT / ".python-version").read_text().strip() == version
+    docs = _load(ROOT / ".readthedocs.yaml")
+    assert docs["build"]["tools"]["python"] == version
 
 
 def test_citation_validated() -> None:

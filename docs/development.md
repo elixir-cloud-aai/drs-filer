@@ -7,10 +7,11 @@ DRS-Filer is packaged with
 all dependencies are locked in
 [`uv.lock`](https://github.com/elixir-cloud-aai/drs-filer/blob/dev/uv.lock).
 You need [uv](https://docs.astral.sh/uv/) and [Git](https://git-scm.com/); uv
-also provides the Python version that DRS-Filer targets (see
-`requires-python` in `pyproject.toml`, currently Python 3.12, the version of
-the base image in the
-[`Dockerfile`](https://github.com/elixir-cloud-aai/drs-filer/blob/dev/Dockerfile)).
+also provides the Python version that DRS-Filer targets, Python 3.13, the
+version of the base image in the
+[`Dockerfile`](https://github.com/elixir-cloud-aai/drs-filer/blob/dev/Dockerfile)
+(uv reads it from `.python-version`; `requires-python` in `pyproject.toml` has it
+as the minimum).
 
 Clone the repository and install the app with its development tools (the
 `dev` extra) from the lock into a virtual environment (`.venv`):
@@ -576,7 +577,7 @@ releases reach this repository as Dependabot updates of the pins.
 To test unreleased changes of FOCA, `pyproject.toml` may pin a FOCA commit
 (`foca @ git+https://github.com/elixir-cloud-aai/foca@<sha>`), with FOCA's
 development image of that commit as the base image (tagged by date, e.g.,
-`elixircloud/foca:YYYYMMDD-py3.12`, pinned by digest, as the tag moves with
+`elixircloud/foca:YYYYMMDD-py3.13`, pinned by digest, as the tag moves with
 later commits of that day). Such pins are temporary: the release workflow
 fails while a requirement (also an optional one, a dependency group or a
 build requirement) is a direct reference or names a pre-release or a local
