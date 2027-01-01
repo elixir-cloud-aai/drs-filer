@@ -572,7 +572,8 @@ jobs:
   # The release workflow's checks of pins and curated notes, before the
   # immutable tag exists: for the version in `CITATION.cff` (set before a
   # release, see "Versioning and releases" in `docs/development.md`) while
-  # it has no tag, or its tag is on this commit. On pull requests and in
+  # it has no tag, or its tag is on this commit; missing notes are a finding,
+  # too, as the release needs them. On pull requests and in
   # forks, findings are warnings (so that they don't fail the gate). On
   # pushes to the upstream repository, findings fail the run, which the
   # release workflow requires to pass for the release commit; they also hold
@@ -621,12 +622,15 @@ jobs:
           sed "s/^::error::/::${level}::/" pins.txt
           notes="docs/releases/${version}.md"
           if [[ -f "${notes}" ]]; then
-              if grep -n "TODO" "${notes}"; then
-                  echo "::${level}::${notes} contains TODO: finish the release notes before tagging v${version}"
+              if grep -nE "TODO|FIXME" "${notes}"; then
+                  echo "::${level}::${notes} contains TODO or FIXME: finish the release notes before tagging v${version}"
                   status=1
               fi
               python scripts/release_notes.py check "${notes}" 2> notes.txt || status=1
               sed "s/^::error /::${level} /" notes.txt
+          else
+              echo "::${level}::${notes} is missing: the release of v${version} needs curated notes"
+              status=1
           fi
           if [[ "${level}" == "error" ]]; then
               exit "${status}"
