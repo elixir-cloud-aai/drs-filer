@@ -58,7 +58,8 @@ show the invalid value.
 ## Deployment configuration
 
 Writes need an access token: any authenticated user can register objects, and
-owns them; owners and admins change them; and only admins list the objects
+owns them; owners and admins change them, and maintainers can delete access
+methods; and only admins list the objects
 and post the service info (see [Access control](access-control.md), and
 [Who may register objects](#who-may-register-objects) to restrict
 registering). DRS-Filer works with any OpenID Connect

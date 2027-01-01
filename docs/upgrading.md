@@ -483,7 +483,8 @@ db.getSiblingDB("drsStore").objects.updateMany(
 
 !!! warning "Breaking changes"
     Writes need an access token, and the app refuses to start without an
-    identity provider and an admin group.
+    identity provider, and without an admin group unless
+    `require_admin: false` is set.
 
 Registering, replacing and deleting objects and access methods, and
 posting the service info (`POST /objects/register`, `PUT` and `DELETE
@@ -491,9 +492,11 @@ posting the service info (`POST /objects/register`, `PUT` and `DELETE
 `POST /service-info`), need an access token (#94; see [Access
 control](access-control.md)). Without a valid one, they get `401
 Unauthorized`; with the token of a user who may not do so, `403 Forbidden`.
-Any user can register objects, and change those they own (see [Owners of
-objects](#owners-of-objects)); the rest is for admins. Reads stay public (except access URLs, see [Login for access
-URLs](#login-for-access-urls)). Before upgrading:
+Any user can register objects, and change those they own; maintainers can
+delete access methods (see [Owners of objects](#owners-of-objects)); the rest,
+including listing the objects, is for admins. Other reads stay public (except
+access URLs, see [Login for access URLs](#login-for-access-urls)). Before
+upgrading:
 
 1. Choose the identity provider, register a client for the apps or
    scripts that write (e.g., a portal or a client for scripts), and create
