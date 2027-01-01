@@ -6,6 +6,10 @@ server:
     # development, on a loopback host
     debug: False
     testing: False
+    # Maximum size of request bodies in bytes (1 MiB); larger ones get `413`.
+    # Requests that read have a lower limit (`custom.requests`). See "Request
+    # limits" in `docs/configuration.md`
+    max_content_length: 1048576
 
 # Authentication and access control, as in TRS-Filer and Cloud Registry:
 # access URLs require an access token of any user (the patch
@@ -277,6 +281,9 @@ custom:
         list:
             default_page_size: 50
             max_page_size: 200
+            # Pages end early if their objects would exceed this total size
+            # in bytes (as stored; 1 MiB), but have at least one object
+            max_page_bytes: 1048576
     access_methods:
         id:
             charset: *id_charset
@@ -294,3 +301,16 @@ custom:
     # more get `413`. Served as `maxBulkRequestLength` in the service info
     bulk:
         max_request_length: 100
+    # Limits of request bodies, checked before they are validated (see
+    # "Request limits" in `docs/configuration.md`)
+    requests:
+        # Maximum size in bytes of the bodies of requests that read or delete,
+        # which anybody may send (128 KiB); only `OPTIONS /objects` takes one,
+        # with up to `bulk.max_request_length` identifiers. By default, 100
+        # identifiers of 1000 characters fit
+        max_read_body_size: 131072
+        # Maximum number of values of a JSON body (each object, array, string,
+        # number, boolean and `null`), which determines how long an object
+        # takes to validate and to serve. Requests that read or delete may
+        # have only as many as a bulk request of the maximum length
+        max_values: 10000

@@ -268,23 +268,17 @@ def test_passports_not_logged(
 ) -> None:
     """The passports of requests to passport operations aren't logged.
 
-    Not even at `DEBUG` for valid requests. For malformed request bodies,
-    FOCA logs the reason for rejecting them at `DEBUG`, which may quote the
-    rejected value, but not at `INFO` and above, the level of the console
-    handler of the shipped config.
+    Not even at `DEBUG`, nor for malformed bodies: the requests are answered
+    before their body is read.
     """
     passport = "header.passport-marker.signature"
     caplog.set_level(logging.DEBUG)
-    response = client.post(f"{API}/objects/x", json={"passports": [passport]})
-    assert response.status_code == 501
-    assert caplog.records
-    assert passport not in caplog.text
-    caplog.clear()
-    response = client.post(f"{API}/objects", json={"passports": passport})
-    assert response.status_code == 400
-    logged = [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO]
-    assert logged
-    assert not [message for message in logged if passport in message]
+    for path, passports in (("/objects/x", [passport]), ("/objects", passport)):
+        response = client.post(f"{API}{path}", json={"passports": passports})
+        assert response.status_code == 501
+        assert caplog.records
+        assert passport not in caplog.text
+        caplog.clear()
 
 
 def test_docs_anchors() -> None:

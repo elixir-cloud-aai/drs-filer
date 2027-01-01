@@ -26,8 +26,7 @@ the formats of URLs (`uri`) and timestamps (`date-time`, RFC 3339, e.g.,
 `2026-01-01T00:00:00Z`). Request bodies of DRS-Filer's endpoints
 (registration, service info) with fields that the specification doesn't
 define are rejected; those of the [passport `POST`
-endpoints](#passport-post-endpoints) follow the DRS schemas, which allow
-other fields.
+endpoints](#passport-post-endpoints) aren't validated.
 
 Reads (the `GET` endpoints), the service info, the API specification and
 the Swagger UI are public, except the object list (`GET /objects`), which
@@ -88,6 +87,10 @@ GA4GH APIs:
   [Settings](configuration.md#settings)).
 - `pageToken`: the `nextPageToken` of the previous page, to get the next
   one.
+
+Pages can have fewer objects than `pageSize`: a page ends early if its
+objects would exceed 1 MiB in total (`custom.objects.list.max_page_bytes`), so
+follow `nextPageToken` until a page has none.
 
 A page has its `objects`, served as `GET /objects/{object_id}` serves them,
 and a `nextPageToken`, unless it is the last page:
@@ -160,6 +163,23 @@ curl -X POST "http://localhost:8080/ga4gh/drs/v1/objects/register" \
     "access_methods": [{"type": "https", "access_url": {"url": "https://example.org/data/sample.bam"}}]
   }'
 ```
+
+Objects have limits, which DRS-Filer adds to those of the DRS specification:
+
+- `size` is a number of bytes from 0 to 2^63 - 1.
+- Arrays: 20 `checksums`, 100 `access_methods` with 50 `headers` each, 1000
+  `aliases`, and 20 `drs_uri`s per entry of `contents`.
+- Strings: 10000 characters for `description`; 8192 for the `url` and each of
+  the `headers` of an access URL; 2048 for each `drs_uri`; 1024 for `name`,
+  each alias, the `id` in `contents` and each `checksum`; 256 for `version`,
+  `mime_type`, `cloud` and `region`; 64 for timestamps and the `type` of
+  checksums.
+
+Objects beyond these get `400 Bad Request`. The request body as a whole is
+limited too, by default to 1 MiB and 10000 values, which also limits the
+number of `contents` (about 2000 entries with a `name`, an `id` and a DRS
+URI), and to 64 levels of nesting; see [Request
+limits](configuration.md#request-limits), also on how to change them.
 
 `POST /objects/register` is the path of the registration endpoint of the
 proposed DRS write extension
@@ -271,11 +291,10 @@ DRS-Filer doesn't implement them. They answer `501 Not Implemented`, with
 problem details whose `detail` links to this section, to every client and
 without checking credentials. They stay in the served specification, so
 that clients get a defined answer instead of `405 Method Not Allowed`. The
-request bodies are still validated, so a malformed one gets `400 Bad
-Request`. DRS-Filer doesn't log request bodies, which here carry
-credentials; only at log level `DEBUG`, the reason for rejecting a
-malformed body may quote the rejected value (the console handler of the
-shipped config logs from `INFO`).
+request bodies, which carry credentials here, are neither parsed nor
+validated, so that nothing of them is logged. Only bodies above the general
+size limit get `413 Payload Too Large` (see [Request
+limits](configuration.md#request-limits)).
 
 They go against REST semantics and OAuth 2.0 practice:
 

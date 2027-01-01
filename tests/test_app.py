@@ -43,6 +43,7 @@ def test_create_app() -> None:
         patch.object(app_module, "Foca") as foca,
         patch.object(app_module, "RegisterServiceInfo") as service_info,
         patch.object(app_module, "check_removed_sections") as check_removed,
+        patch.object(app_module, "check_service_type") as check_type,
         patch.object(app_module, "access_urls_need_login") as need_login,
         patch.object(app_module, "object_reads_need_login") as reads_need_login,
         # ast-grep-ignore: pydantic-v1-dict
@@ -57,6 +58,7 @@ def test_create_app() -> None:
     assert app is foca.return_value.create_app.return_value
     service_info.return_value.set_service_info_from_config.assert_called_once()
     check_removed.assert_called_once_with()
+    check_type.assert_called_once_with()
     need_login.assert_called_once_with()
     reads_need_login.assert_called_once_with()
 
@@ -75,6 +77,25 @@ def test_create_app_custom_config(
     app = app_module.create_app()
     with app.app.app_context():
         assert isinstance(get_custom_config(), CustomConfig)
+
+
+def test_start_recorded_before_body_is_read(
+    monkeypatch: pytest.MonkeyPatch, mongo_client: MongoClient[dict[str, Any]]
+) -> None:
+    """A request starts before its body, which may come slowly, is read.
+
+    Args:
+        monkeypatch: Fixture to set the test overlay with.
+        mongo_client: MongoDB client of the app.
+    """
+    monkeypatch.setenv(app_module.OVERLAY_VARIABLE, str(CONFIG_OVERLAY))
+    app = app_module.create_app()
+
+    steps = app.app.before_request_funcs[None]
+
+    assert steps.index(app_module.record_request_start) < steps.index(
+        app_module.check_request
+    )
 
 
 def test_overlay_variable() -> None:

@@ -49,8 +49,8 @@ BODIES = {
 WRITES_WITH_BODY = [(method, path) for method, path in WRITES if path in BODIES]
 # Marks the default body of an operation (`BODIES`) in `_request()`
 DEFAULT_BODY = object()
-# A request body larger than FOCA's default limit (10 MiB)
-TOO_LARGE = {"description": "x" * (10 * 1024 * 1024 + 1)}
+# A request body larger than the default limit (1 MiB)
+TOO_LARGE = {"description": "x" * (1024 * 1024 + 1)}
 
 
 def _request(
@@ -162,8 +162,8 @@ def test_write_too_large(
 ) -> None:
     """Too large bodies get `413`, but only with a valid token (else `401`).
 
-    FOCA limits request bodies to 10 MiB by default and checks tokens before
-    it reads bodies, so anonymous clients learn nothing about the limit.
+    The base config limits request bodies to 1 MiB, and FOCA checks tokens
+    before it reads bodies, so anonymous clients learn nothing about the limit.
     """
     response = _request(anonymous_client, method, path, ids, json=TOO_LARGE)
     _assert_unauthorized(response)

@@ -10,7 +10,12 @@
 # The registration schemas (`*Register`) mirror the read schemas of DRS 1.5.0
 # without the fields that DRS-Filer sets itself (`id`, `self_uri`,
 # `access_id`, `authorizations`); `tests/test_specs.py` compares them, so
-# that they follow the specification. `info.version` isn't set here: it is
+# that they follow the specification. They limit the lengths of strings and
+# arrays, and `size` to what the database can store, which the specification
+# doesn't (see "Request limits" in `docs/configuration.md`, also on how to
+# change them); the number of `contents` is limited by the number of values of
+# request bodies (`custom.requests.max_values`), as these can be nested.
+# `info.version` isn't set here: it is
 # that of the vendored specification (the DRS version, not the app's), which
 # `tests/test_specs.py` compares with `service_info.service.type.version` in
 # `config.yaml`
@@ -84,8 +89,9 @@ paths:
       summary: List the objects
       description: >-
         List the `DrsObject`s, newest registered first (to the second), one
-        page at a time. Pages have `pageSize` objects, or fewer on the last
-        page; the next page is that of `nextPageToken`. No object is skipped
+        page at a time. Pages have at most `pageSize` objects, and fewer on
+        the last page, or if the objects are large; the next page is that of
+        `nextPageToken`, which only the last page lacks. No object is skipped
         or listed twice while paging; objects registered meanwhile come
         first, so they are usually not on later pages (they can be, if
         registered in the same second as the last object of a page). Only
@@ -925,31 +931,39 @@ components:
       properties:
         name:
           type: string
+          maxLength: 1024
           description: A string that can be used to name a `DrsObject`.
         size:
           type: integer
           format: int64
+          minimum: 0
+          maximum: 9223372036854775807
           description: >-
             For blobs, the blob size in bytes. For bundles, the cumulative
             size, in bytes, of items in the `contents` field.
         created_time:
           type: string
           format: date-time
+          maxLength: 64
           description: Timestamp of content creation in RFC 3339.
         updated_time:
           type: string
           format: date-time
+          maxLength: 64
           description: Timestamp of content update in RFC 3339.
         version:
           type: string
+          maxLength: 256
           description: A string representing a version.
         mime_type:
           type: string
+          maxLength: 256
           description: A string providing the mime-type of the `DrsObject`.
           example: application/json
         checksums:
           type: array
           minItems: 1
+          maxItems: 20
           items:
             $ref: "#/components/schemas/ChecksumRegister"
           description: >-
@@ -958,6 +972,7 @@ components:
         access_methods:
           type: array
           minItems: 1
+          maxItems: 100
           items:
             $ref: "#/components/schemas/AccessMethodRegister"
           description: >-
@@ -973,11 +988,14 @@ components:
             (some of which may be further nested).
         description:
           type: string
+          maxLength: 10000
           description: A human readable description of the `DrsObject`.
         aliases:
           type: array
+          maxItems: 1000
           items:
             type: string
+            maxLength: 1024
           description: >-
             A list of strings that can be used to find other metadata about
             this `DrsObject` from external metadata sources.
@@ -1007,12 +1025,14 @@ components:
           $ref: "#/components/schemas/AccessURLRegister"
         cloud:
           type: string
+          maxLength: 256
           description: >-
             Name of the cloud service provider that the object belongs to,
             e.g., `aws`, `gcp` or `azure`.
           example: aws
         region:
           type: string
+          maxLength: 256
           description: >-
             Name of the region in the cloud service provider that the object
             belongs to.
@@ -1032,13 +1052,16 @@ components:
       properties:
         url:
           type: string
+          maxLength: 8192
           description: >-
             A fully resolvable URL that can be used to fetch the actual
             object bytes.
         headers:
           type: array
+          maxItems: 50
           items:
             type: string
+            maxLength: 8192
           description: >-
             An optional list of headers to include in the HTTP request to
             `url`.
@@ -1052,9 +1075,11 @@ components:
       properties:
         checksum:
           type: string
+          maxLength: 1024
           description: The hex-string encoded checksum for the data.
         type:
           type: string
+          maxLength: 64
           description: >-
             The digest method used to create the checksum, e.g., `sha-256`.
           example: sha-256
@@ -1067,18 +1092,22 @@ components:
       properties:
         name:
           type: string
+          maxLength: 1024
           description: >-
             A name declared by the bundle author that must be used when
             materialising this object.
         id:
           type: string
+          maxLength: 1024
           description: >-
             A DRS identifier of a `DrsObject` (either a single blob or a
             nested bundle).
         drs_uri:
           type: array
+          maxItems: 20
           items:
             type: string
+            maxLength: 2048
           description: >-
             A list of full DRS identifier URI paths that may be used to
             obtain the object.

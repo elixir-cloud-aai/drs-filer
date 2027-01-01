@@ -1,10 +1,12 @@
 """Controllers for DRS endpoints."""
 
+from contextlib import closing
 import logging
 import re
 from typing import Any, NoReturn, cast
 from urllib.parse import quote
 
+import bson
 from bson import ObjectId
 from flask import request
 from foca.errors import FieldError, InvalidFieldsProblem
@@ -72,6 +74,10 @@ logger = logging.getLogger(__name__)
 # identifier (`_id`) of an object, as 24 hexadecimal digits, as the pattern of
 # `pageToken` in the specification
 PAGE_TOKEN = re.compile(r"[0-9a-f]{24}")
+# Number of objects that the object list gets from MongoDB at a time, so that
+# few objects beyond the end of a page are loaded if it ends early because of
+# its size (`custom.objects.list.max_page_bytes`)
+LIST_BATCH_SIZE = 10
 
 
 def _request_body() -> dict[str, Any]:
@@ -168,7 +174,9 @@ def ListDrsObjects(
     (`PAGE_TOKEN`). Connexion checks it against the pattern of the
     specification (FOCA anchors `$` at the very end, so a trailing newline
     doesn't match), unless a patch of the specification drops the pattern,
-    so it is checked again here.
+    so it is checked again here. Pages also end before the object with which
+    the stored objects would exceed `custom.objects.list.max_page_bytes`, so
+    that pages of large objects stay small; they have at least one object.
 
     Args:
         pageSize: Maximum number of objects of the page; by default
@@ -206,11 +214,25 @@ def ListDrsObjects(
     if pageToken is not None:
         condition["$lt"] = ObjectId(pageToken)
     query = {"_id": condition}
+    found: list[dict[str, Any]] = []
+    total = 0
+    page: dict[str, Any] = {}
     # One more than the page, to learn whether there is a next page
-    found = list(get_collection("objects").find(query).sort("_id", -1).limit(size + 1))
-    page: dict[str, Any] = {"objects": [_read(_served(obj)) for obj in found[:size]]}
-    if len(found) > size:
-        page["nextPageToken"] = str(found[size - 1]["_id"])
+    cursor = (
+        get_collection("objects")
+        .find(query)
+        .sort("_id", -1)
+        .limit(size + 1)
+        .batch_size(LIST_BATCH_SIZE)
+    )
+    with closing(cursor):
+        for obj in cursor:
+            total += len(bson.encode(obj))
+            if len(found) == size or (found and total > settings.max_page_bytes):
+                page["nextPageToken"] = str(found[-1]["_id"])
+                break
+            found.append(obj)
+    page["objects"] = [_read(_served(obj)) for obj in found]
     return page
 
 

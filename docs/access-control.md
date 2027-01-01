@@ -244,7 +244,9 @@ its collection of rules). After that, anybody can register the identifier.
 !!! warning
     Any authenticated user of a trusted issuer can register objects, under
     any identifier not in use or reserved; and nothing limits the number of
-    objects and roles a user creates. With identity providers whose users
+    objects and roles a user creates (the size of each object is limited, as
+    everybody's reads of large objects would slow the service down, see
+    [Request limits](configuration.md#request-limits)). With identity providers whose users
     you don't all trust (for example a broad community login), restrict
     registering to a group: replace the rule `register-objects` (for
     example `register-objects: [p, registrant,

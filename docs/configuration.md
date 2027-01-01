@@ -36,6 +36,8 @@ The settings that deployments usually change:
 | `service_info.service` | placeholders | Service info (`GET /service-info`), see [Service info](#service-info) |
 | `custom.objects.id`, `custom.access_methods.id` | 6 characters, letters, digits and `.-_~` | Generated identifiers, see [Identifiers](#identifiers) |
 | `custom.objects.list.default_page_size`, `custom.objects.list.max_page_size` | `50`, `200` | Number of objects of a page of `GET /objects` if the request has no `pageSize`, and the most it can have (at most 10000; larger `pageSize`s are reduced to it; the default can't be larger), see [Listing objects](api.md#listing-objects) |
+| `custom.objects.list.max_page_bytes` | `1048576` (1 MiB) | Total size of the objects of a page of `GET /objects`, at which pages end early, see [Request limits](#request-limits) |
+| `server.max_content_length`, `custom.requests.max_read_body_size`, `custom.requests.max_values` | `1048576` (1 MiB), `131072` (128 KiB), `10000` | Maximum size of request bodies, of all requests and of those that read or delete, and maximum number of values of JSON bodies, see [Request limits](#request-limits) |
 | `custom.stats.enabled`, `custom.stats.cache_seconds` | `true`, `60` | Stats of the objects in the service info, and how long each process keeps them, see [Service info](#service-info) |
 | `custom.bulk.max_request_length` | `100` | Maximum number of identifiers of bulk requests (`OPTIONS /objects`), served as `maxBulkRequestLength`, see [Authorization info](access-control.md#authorization-info) |
 | `db.host`, `db.port` | `mongodb`, `27017` | MongoDB |
@@ -159,13 +161,80 @@ security:
 [migration
 guide](https://foca.readthedocs.io/en/v0.23.0/migration-0.23/#subjects-are-always-namespaced-by-issuer).
 
-### Request size limit
+### Request limits
 
-FOCA limits request bodies to 10 MiB (`server.max_content_length`; larger
-ones get `413 Payload Too Large`), and URL-encoded bodies, which the API
-doesn't take, to 500 kB (`server.max_form_memory_size`). Writes, which need
-a token, check the token first: requests without a valid token get `401
-Unauthorized`, whatever the size of their body.
+Most reads are public, and the app validates every request, so large requests
+and objects could keep it busy, or exceed the memory of its container. These
+limits prevent that. Requests beyond the limits of size, values and nesting
+are refused before their body is validated:
+
+| Limit | Setting | Default | Answer |
+| --- | --- | --- | --- |
+| Size of request bodies | `server.max_content_length` (bytes) | 1 MiB | `413 Payload Too Large` |
+| Size of the bodies of requests that read or delete (only `OPTIONS /objects` takes one) | `custom.requests.max_read_body_size` (bytes) | 128 KiB | `413 Payload Too Large` |
+| Number of values of a JSON body: each object, array, string, number, boolean and `null` | `custom.requests.max_values` | 10000 | `413 Payload Too Large` |
+| Number of values of the bodies of requests that read or delete | `custom.bulk.max_request_length` plus 10, but at most `max_values` | 110 | `413 Payload Too Large` |
+| Nesting of arrays and objects in a JSON body | none | 64 levels, that is, about 30 levels of bundles in `contents` | `400 Bad Request` |
+| Lengths of strings and arrays of objects, and `size` | specification, see below | see [Registering objects](api.md#registering-objects) | `400 Bad Request` |
+| Total size of the objects of a page of `GET /objects`, as stored | `custom.objects.list.max_page_bytes` (bytes) | 1 MiB | The page ends early, but has at least one object |
+
+The number of values matters most, as it determines how long an object takes
+to validate when it is registered, and to serve each time it is read:
+about 0.1 seconds of a CPU core for 10000 values (measured on a laptop), and
+several seconds for a million. The chart gives the app a tenth of a core by
+default, so that such reads take ten times as long there.
+
+Requests to operations that need a token check the token first: without a
+valid one, they get `401 Unauthorized`, whatever their body. The passport
+operations (see [Passport POST endpoints](api.md#passport-post-endpoints))
+answer `501 Not Implemented` without parsing the body, unless it is larger than
+`server.max_content_length`. FOCA also limits
+URL-encoded bodies, which the API doesn't take, to 500 kB
+(`server.max_form_memory_size`).
+
+To register larger objects, for example bundles with many `contents` (an entry
+with a `name`, an `id` and a DRS URI has five values), raise the limits in an
+overlay, and the CPU and memory of the app with them:
+
+```yaml
+server:
+  max_content_length: 4194304  # 4 MiB
+custom:
+  requests:
+    max_values: 50000
+```
+
+`max_values` must be larger than the bulk maximum
+(`custom.bulk.max_request_length`) by at least 2, or the app doesn't start.
+If you raise the bulk maximum, also raise `max_read_body_size` if the
+identifiers wouldn't fit: by default, 100 identifiers of 1000 characters do.
+MongoDB stores objects of up to 16 MiB; larger ones get `413 Payload Too
+Large`, whatever the limits. The lengths of the fields of objects are part of the API specification: change them with a [patch of the
+specification](https://foca.readthedocs.io/en/latest/configuration/api/#patching-specifications).
+For example, to allow 2000 aliases, add a patch to an overlay (or to the Helm
+chart's `config` value). The list replaces that of the base config, so keep its
+patch: without it, access URLs are public (see [Requiring login for
+reads](access-control.md#requiring-login-for-reads)):
+
+```yaml
+api:
+  specs:
+    drs:
+      patches:
+        - api/patches/login-for-access-urls.yaml
+        - components:
+            schemas:
+              DrsObjectRegister:
+                properties:
+                  aliases:
+                    maxItems: 2000
+```
+
+The limits apply to new requests: objects that were registered before with
+higher limits, or without any, are still served. The app doesn't limit how many
+requests a client sends, or how many objects a user registers: set rate limits
+at the proxy in front of the app, and see [Roles on
+objects](access-control.md#roles-on-objects) on who may register objects.
 
 ## Host name
 

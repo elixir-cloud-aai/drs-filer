@@ -15,6 +15,10 @@ HTTP API, see [API](api.md) and the Swagger UI of a deployment.
 
 ::: drs_filer.utils
 
+## Request limits
+
+::: drs_filer.request_limits
+
 ## Controllers
 
 ::: drs_filer.ga4gh.drs.server

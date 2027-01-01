@@ -195,11 +195,15 @@ class ListConfig(FOCABaseConfig):
             `pageSize`; at most `max_page_size`.
         max_page_size: Largest number of objects of a page, at most
             `MAX_PAGE_SIZE`; larger `pageSize`s are reduced to it.
+        max_page_bytes: Largest total size of the objects of a page in bytes,
+            as stored; pages end before the object that would exceed it, but
+            have at least one object.
 
     Attributes:
         default_page_size: Number of objects of a page if the request has no
             `pageSize`.
         max_page_size: Largest number of objects of a page.
+        max_page_bytes: Largest total size of the objects of a page in bytes.
 
     Raises:
         pydantic.ValidationError: A setting is not a positive integer, the
@@ -213,6 +217,7 @@ class ListConfig(FOCABaseConfig):
 
     default_page_size: PositiveInteger = 50
     max_page_size: Annotated[PositiveInteger, Field(le=MAX_PAGE_SIZE)] = 200
+    max_page_bytes: PositiveInteger = 1024 * 1024
 
     @model_validator(mode="after")
     def check_default_page_size(self) -> "ListConfig":
@@ -319,6 +324,36 @@ class BulkConfig(FOCABaseConfig):
     max_request_length: PositiveInteger = 100
 
 
+class RequestsConfig(FOCABaseConfig):
+    """Model for the limits of request bodies (cf. `drs_filer.request_limits`).
+
+    They apply in addition to the maximum size of all bodies, FOCA's
+    `server.max_content_length`.
+
+    Args:
+        max_read_body_size: Maximum size in bytes of the bodies of requests
+            that read or delete. Only `OPTIONS /objects` takes a body, with the
+            identifiers of a bulk request.
+        max_values: Maximum number of values of a JSON body: each object,
+            array, string, number, boolean and `null` counts.
+
+    Attributes:
+        max_read_body_size: Maximum size in bytes of the bodies of requests
+            that read or delete.
+        max_values: Maximum number of values of a JSON body.
+
+    Raises:
+        pydantic.ValidationError: A limit is not a positive integer.
+
+    Example:
+        >>> RequestsConfig(max_values="20000").max_values
+        20000
+    """
+
+    max_read_body_size: PositiveInteger = 128 * 1024
+    max_values: PositiveInteger = 10000
+
+
 class CustomConfig(FOCABaseConfig):
     """Model for the app's own configuration (`custom`).
 
@@ -332,6 +367,7 @@ class CustomConfig(FOCABaseConfig):
         access_methods: Settings of access methods.
         stats: Stats of the objects in the service info.
         bulk: Bulk requests.
+        requests: Limits of request bodies.
 
     Attributes:
         drs: DRS host of the app.
@@ -339,9 +375,12 @@ class CustomConfig(FOCABaseConfig):
         access_methods: Settings of access methods.
         stats: Stats of the objects in the service info.
         bulk: Bulk requests.
+        requests: Limits of request bodies.
 
     Raises:
-        pydantic.ValidationError: A setting is missing, invalid or unknown.
+        pydantic.ValidationError: A setting is missing, invalid or unknown,
+            or bulk requests of the maximum length would have more values
+            than request bodies may have.
     """
 
     drs: DrsConfig
@@ -349,6 +388,29 @@ class CustomConfig(FOCABaseConfig):
     access_methods: AccessMethodsConfig = Field(default_factory=AccessMethodsConfig)
     stats: StatsConfig = Field(default_factory=StatsConfig)
     bulk: BulkConfig = Field(default_factory=BulkConfig)
+    requests: RequestsConfig = Field(default_factory=RequestsConfig)
+
+    @model_validator(mode="after")
+    def check_bulk_length(self) -> "CustomConfig":
+        """Refuse a bulk maximum that the limit of values rules out.
+
+        The service info serves the bulk maximum, so that clients may send
+        requests of that length. Besides the identifiers, the body and the
+        list of identifiers count as values.
+
+        Returns:
+            The settings.
+
+        Raises:
+            ValueError: Bulk requests of the maximum length have too many
+                values.
+        """
+        if self.bulk.max_request_length + 2 > self.requests.max_values:
+            raise ValueError(
+                "'requests.max_values' must be larger than "
+                "'bulk.max_request_length' by at least 2"
+            )
+        return self
 
     @model_validator(mode="before")
     @classmethod
