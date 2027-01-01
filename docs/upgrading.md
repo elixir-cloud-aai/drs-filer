@@ -3,6 +3,24 @@
 Changes that need action when upgrading from earlier versions of the
 repository's default branch, newest first.
 
+## Python 3.13
+
+!!! warning "Breaking change"
+    The package needs Python 3.13 or later.
+
+The published image has Python 3.13 (it is based on
+`elixircloud/foca:0.25.0-py3.13`), so deployments of it need no changes, unless
+the identity provider's certificate is from a private certificate authority
+(CA). Python 3.13 checks certificates more strictly (as per [RFC
+5280](https://www.rfc-editor.org/rfc/rfc5280)): if, for example, the
+`basicConstraints` of the CA's certificate aren't marked critical, requests to
+the identity provider fail (`CERTIFICATE_VERIFY_FAILED`), and so do logins.
+Replace such certificates before upgrading.
+
+If you install the package yourself, or build your own image with it, use
+Python 3.13. In a development clone, `uv sync --locked --extra dev` creates the
+virtual environment again.
+
 ## Limits of requests and objects
 
 !!! warning "Breaking changes"
@@ -212,7 +230,7 @@ admins do everything. Check deployments and clients:
     The permissions API refuses users that no trusted issuer has.
 
 DRS-Filer is upgraded from FOCA 0.23 to FOCA 0.25 (#152), on the FOCA image
-`elixircloud/foca:0.25.0-py3.13` (Python 3.13, before: 3.12), which has the
+`elixircloud/foca:0.25.0-py3.12` (Python 3.12, as before), which has the
 Debian security updates of glibc (CVE-2026-136270), OpenSSL
 (CVE-2026-107494, CVE-2026-124709) and shadow-utils (CVE-2026-150246). The
 locked wcmatch is updated to 13.0.2 (CVE-2026-141598), as in that image. See
