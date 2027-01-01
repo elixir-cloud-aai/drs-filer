@@ -1,9 +1,21 @@
 # Upgrading
 
-Changes that need action when upgrading from earlier versions of the
-repository's default branch, newest first.
+The [release notes](changelog.md) list the breaking changes of each release.
+This page describes how existing setups and data are affected, and what to
+change.
 
-## Python 3.13
+## To version 0.2.0
+
+This is the first release of DRS-Filer. These steps are for deployments from
+before it: of images built from the repository's default branch (such as `dev`
+and `sha-<commit>`), and of the Helm charts up to version 3.0.0, which the
+release replaces despite its lower number (see [Helm chart on
+foca-common](#helm-chart-on-foca-common)). New installations don't need them.
+
+The changes are listed newest first. Read all sections up to the version that
+you run: a later change can replace a setting of an earlier one.
+
+### Python 3.13
 
 !!! warning "Breaking change"
     The package needs Python 3.13 or later.
@@ -21,7 +33,7 @@ If you install the package yourself, or build your own image with it, use
 Python 3.13. In a development clone, `uv sync --locked --extra dev` creates the
 virtual environment again.
 
-## Limits of requests and objects
+### Limits of requests and objects
 
 !!! warning "Breaking changes"
     Request bodies are limited to 1 MiB (before: 10 MiB) and 10000 values,
@@ -64,7 +76,7 @@ limits](configuration.md#request-limits)). Check deployments and clients:
   you raised it at all, also raise `custom.requests.max_read_body_size` if
   that many identifiers don't fit into 128 KiB, or longer requests get `413`.
 
-## Reserved identifiers
+### Reserved identifiers
 
 !!! warning "Breaking changes"
     `PUT /objects/{object_id}` on the identifier of a deleted object gets
@@ -118,7 +130,7 @@ and clients:
     with FOCA's permissions API (`/admin/access-control/`), the role rules
     on `/ga4gh/drs/v1/objects/<object_id>`.
 
-## Owners of objects
+### Owners of objects
 
 !!! warning "Breaking changes"
     Objects have owners and maintainers; any authenticated user can
@@ -224,7 +236,7 @@ admins do everything. Check deployments and clients:
     The roles on objects stay in the collection `policy_rules`; the
     earlier version doesn't use them.
 
-## FOCA 0.25
+### FOCA 0.25
 
 !!! warning "Breaking change"
     The permissions API refuses users that no trusted issuer has.
@@ -251,7 +263,7 @@ changes. Check clients of FOCA's permissions API:
   with `namespace: ""` stay valid. Stored rules of refused users can still be
   deleted.
 
-## FOCA 0.23
+### FOCA 0.23
 
 !!! warning "Breaking change"
     Users are namespaced by their issuer, also with a single trusted
@@ -302,7 +314,7 @@ and clients:
   of the specification (e.g., `pageToken`), so they get `400 Bad Request`
   from the API's validation, as they did from DRS-Filer's own check.
 
-## Pages of the object list
+### Pages of the object list
 
 !!! warning "Breaking change"
     `GET /objects` returns a page of objects instead of an array of all
@@ -339,7 +351,7 @@ upgrading:
   API (`PUT /objects/{object_id}`, see [Registering
   objects](api.md#registering-objects)).
 
-## Authorization info
+### Authorization info
 
 `OPTIONS /objects/{object_id}` and `OPTIONS /objects` serve the
 authorization info of objects (#98; see [Authorization
@@ -354,7 +366,7 @@ is needed, but note:
   `maxBulkRequestLength` in the service info (was `1`; see [Service
   info](configuration.md#service-info) in the configuration).
 
-## Login for access URLs
+### Login for access URLs
 
 !!! warning "Breaking changes"
     Access URLs need an access token by default, and objects are served
@@ -411,7 +423,7 @@ them, and must add the rules of [Requiring login for
 reads](access-control.md#requiring-login-for-reads) to let users other
 than admins read access URLs.
 
-## DRS URIs
+### DRS URIs
 
 !!! warning "Breaking changes"
     The `self_uri` of objects is a DRS URI, and the public URL
@@ -479,7 +491,7 @@ db.getSiblingDB("drsStore").objects.updateMany(
 )
 ```
 
-## Access tokens for writes
+### Access tokens for writes
 
 !!! warning "Breaking changes"
     Writes need an access token, and the app refuses to start without an
@@ -541,7 +553,7 @@ the stored objects need no migration. Docker Compose trusts a fictitious
 identity provider: to write without one locally, see [Running without
 authentication](development.md#running-without-authentication).
 
-## DRS 1.5.0
+### DRS 1.5.0
 
 !!! warning "Breaking changes"
     Registration moved to another path, and the API is OpenAPI 3 at
@@ -602,7 +614,7 @@ info of their config again. To avoid the overlap altogether (at the cost
 of a short downtime), stop all apps of the old version before the new ones
 start, e.g., scale the app's Deployment to `0` before `helm upgrade`.
 
-## Typed configuration
+### Typed configuration
 
 The settings of DRS-Filer itself moved from the untyped section `endpoints`
 to the section `custom`, which the app validates on startup (#93,
@@ -677,7 +689,7 @@ service_info:
   /objects/{object_id}`, see [Access methods without
   identifiers](#access-methods-without-identifiers)).
 
-## Helm chart on foca-common
+### Helm chart on foca-common
 
 The Helm chart is rebuilt on FOCA's library chart `foca-common` (#86), as
 the charts of the other FOCA apps: camelCase values (`hostName`,
@@ -702,7 +714,7 @@ the version of the earlier charts (up to 3.0.0).
 - Set `mongodb.image` to an image pinned to a minor version (default
   `docker.io/library/mongo:7.0`), not `mongo:noble`.
 
-## Access methods without identifiers
+### Access methods without identifiers
 
 Before #121, an access identifier that duplicated one of an earlier access
 method of the same object left the method without `access_id`. Every
@@ -757,7 +769,7 @@ them (was `500`, #127).
   the affected objects in the meantime (e.g., pause the clients that
   register objects).
 
-## Service info
+### Service info
 
 On each start, the app serves the service info of its config (#119), also
 if service info with another `id` was posted (`POST /service-info`) or
@@ -770,7 +782,7 @@ keep it, put it in the config (`service_info.service`, see
 [Configuration](configuration.md#service-info) and [Typed
 configuration](#typed-configuration)).
 
-## Identifier character sets
+### Identifier character sets
 
 The character sets of generated identifiers (`endpoints.objects.id_charset`
 and `endpoints.access_methods.id_charset`, now `custom.objects.id.charset`
@@ -811,14 +823,14 @@ cryptographically secure source.
   and `true` identifiers of one character).
 - Identifiers registered before the upgrade stay as they are.
 
-## FOCA 0.22
+### FOCA 0.22
 
 DRS-Filer is upgraded from FOCA 0.13 to FOCA 0.22 (#87), on the FOCA image
 `elixircloud/foca:0.22.0-py3.12` (Python 3.12, as before). DRS-Filer is no
 gateway app, so FOCA's plugin engine doesn't apply to it; it stays on
 Connexion 2, as FOCA does.
 
-### Errors
+#### Errors
 
 Errors are problem details (RFC 9457), sent as `application/problem+json`
 (was `application/json`): `title`, `status` and `detail`, e.g.:
@@ -841,7 +853,7 @@ describes them, with `FieldError` for the entries of `errors`; only `title`
 and `status` are always set (e.g., a body that isn't JSON gets neither
 `code` nor `errors`).
 
-### Formats of URLs and timestamps
+#### Formats of URLs and timestamps
 
 Requests and responses are validated against the formats of the API
 specification, which FOCA 0.13 didn't check: URLs (`uri`, e.g., of the
@@ -889,7 +901,7 @@ service info) and timestamps (`date-time`, RFC 3339, e.g.,
   doesn't matter: the app serves that of its config after each start (see
   [Service info](#service-info)).
 
-### Configuration
+#### Configuration
 
 FOCA refuses to start with keys that it removed; drop them from your
 overlays:
@@ -921,14 +933,14 @@ Also changed:
   refuses to start if a referenced variable without default isn't set.
   Write a literal `$` before `{` or `$` as `$$` (e.g., `$${VAR}`, `$$5`).
 
-### Image
+#### Image
 
 The image is built on FOCA's image of the release, which runs as a non-root
 user (UID 1000, group 0, as before) and has no pip, compilers, Git, curl or
 jq. The app runs as UID 1000 with group 0, as before; nothing changes for
 deployments.
 
-## Before the FOCA 0.22 upgrade
+### Before the FOCA 0.22 upgrade
 
 - **Error responses:** `status_code` in error bodies is an integer (e.g.,
   `404`), as the API specification defines; it was a string (`"404"`). (With
