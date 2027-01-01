@@ -86,46 +86,60 @@ backup without its owner. Stop the app during the dump, or use a backup method
 of MongoDB that takes consistent snapshots. With Docker Compose:
 
 ```bash
-docker compose stop drs-filer
-docker compose exec -T mongodb mongodump --db drsStore --archive > drsStore.archive
+(umask 077 && docker compose stop drs-filer &&
+  docker compose exec -T mongodb mongodump --quiet --db drsStore --archive \
+  > drsStore.archive) && echo "Dump OK"
 docker compose start drs-filer
 ```
+
+Keep the backup only if `Dump OK` is printed.
 
 To restore the backup, replacing the current data:
 
 ```bash
-docker compose stop drs-filer
-docker compose exec -T mongodb mongorestore --drop --archive < drsStore.archive
-docker compose start drs-filer
+docker compose stop drs-filer &&
+  docker compose exec -T mongodb mongorestore --quiet --drop --archive \
+  < drsStore.archive && docker compose start drs-filer
 ```
+
+If the restore fails, the app stays stopped, as the database may be incomplete:
+restore again before you start it.
 
 With the Helm chart, MongoDB needs its credentials, which its container has as
 environment variables. The commands are for the release `drs-filer` with one
 replica; if you have more, start that number. To back up:
 
 ```bash
-kubectl scale deploy/drs-filer -n <namespace> --replicas=0
-kubectl wait pod -n <namespace> --for=delete --timeout=120s \
-  -l app.kubernetes.io/instance=drs-filer,app.kubernetes.io/component=app
-kubectl exec deploy/drs-filer-mongodb -n <namespace> -- sh -c \
+(umask 077 && kubectl scale deploy/drs-filer -n <namespace> --replicas=0 &&
+  kubectl wait pod -n <namespace> --for=delete --timeout=120s \
+  -l app.kubernetes.io/instance=drs-filer,app.kubernetes.io/component=app &&
+  kubectl exec deploy/drs-filer-mongodb -n <namespace> -- sh -c \
   'mongodump --quiet --db drsStore --archive \
   -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" \
-  --authenticationDatabase admin' > drsStore.archive \
-  && echo "Dump OK"
+  --authenticationDatabase admin' > drsStore.archive) && echo "Dump OK"
 kubectl scale deploy/drs-filer -n <namespace> --replicas=1
 ```
 
-Keep the backup only if `Dump OK` is printed. To restore it, stop the app with
-the first two commands above, then start it only if the restore succeeded:
+Keep the backup only if `Dump OK` is printed. If you interrupt the
+backup, run its last command yourself, as the app is stopped. To restore the
+backup:
 
 ```bash
-kubectl exec -i deploy/drs-filer-mongodb -n <namespace> -- sh -c \
+kubectl scale deploy/drs-filer -n <namespace> --replicas=0 &&
+  kubectl wait pod -n <namespace> --for=delete --timeout=120s \
+  -l app.kubernetes.io/instance=drs-filer,app.kubernetes.io/component=app &&
+  kubectl exec -i deploy/drs-filer-mongodb -n <namespace> -- sh -c \
   'mongorestore --quiet --drop --archive \
   -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" \
   --authenticationDatabase admin' < drsStore.archive \
   && echo "Restore OK" \
   && kubectl scale deploy/drs-filer -n <namespace> --replicas=1
 ```
+
+If `kubectl wait` stops either block with `no matching resources found`, the app
+is stopped already: run the commands after it. If the restore fails, the app
+stays stopped, as the database may be incomplete: restore again before you start
+it.
 
 Backups contain the identifiers of users and the access URLs of objects, also
 those that need a login: store them where only operators can read them. Restore
