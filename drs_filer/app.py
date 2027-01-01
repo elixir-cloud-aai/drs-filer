@@ -155,8 +155,9 @@ def create_app() -> App:
         object_reads_need_login()
         service_info = RegisterServiceInfo()
         service_info.set_service_info_from_config()
-    app.app.before_request(check_request)
+    # First, as `check_request` reads the body, which may come slowly
     app.app.before_request(record_request_start)
+    app.app.before_request(check_request)
     app.app.before_request(answer_cors_preflight)
     return app
 
