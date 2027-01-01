@@ -44,7 +44,10 @@ config: {}
 #     access_control:
 #       # Claim with the groups of users
 #       claim_groups: groups
-#       # Members of this group may write
+#       # Members of this group are admins: they may do everything. Any
+#       # other user may register objects, and change those they own, unless
+#       # `policies` restricts it (see "Who may register objects" in the
+#       # configuration docs)
 #       group_mapping:
 #         drs-admins: admin
 #   # Service info (GA4GH `Service` schema), validated on startup; the

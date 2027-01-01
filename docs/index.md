@@ -38,13 +38,6 @@ access methods point to. A [Helm](https://helm.sh/) chart and a [Docker
 Compose](https://docs.docker.com/compose/) setup are provided for deployments
 on Kubernetes and for development, respectively.
 
-!!! note "Work in progress"
-    DRS-Filer is being aligned with the other services of ELIXIR On-Cloud:
-    the rest of DRS 1.5
-    ([#88](https://github.com/elixir-cloud-aai/drs-filer/issues/88)) and
-    optional login for reads
-    ([#96](https://github.com/elixir-cloud-aai/drs-filer/issues/96)).
-
 ## Citation
 
 --8<-- "README.md:citation"

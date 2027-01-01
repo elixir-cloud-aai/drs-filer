@@ -36,6 +36,7 @@ from tests.conftest import (
     ADMIN_GROUP,
     COLLEAGUE,
     EDITOR,
+    GROUP_CLAIM,
     ISSUER,
     USER,
     USERS_GROUP,
@@ -885,6 +886,30 @@ def test_restricted_registering(
                 path, method=method, json=drs_object(), headers=make_headers(user)
             )
             assert response.status_code == expected, (user, method)
+
+
+def test_registrants_example(
+    mongo_client: MongoClient[dict[str, Any]], overlay: Path
+) -> None:
+    """Only the group of the example in the docs, and admins, register objects.
+
+    Args:
+        mongo_client: MongoDB client.
+        overlay: Config overlay.
+    """
+    example = _docs_example("registrants.yaml", page="configuration.md")
+    overlay.write_text(yaml.safe_dump(example))
+    restricted = create_app().app.test_client()
+    registrant = make_headers(USER, claims={GROUP_CLAIM: ["drs-registrants"]})
+    for headers, expected in (
+        (make_headers(STRANGER), 403),
+        (registrant, 200),
+        (make_headers(ADMIN), 200),
+    ):
+        response = restricted.post(
+            f"{OBJECTS}/register", json=drs_object(), headers=headers
+        )
+        assert response.status_code == expected, body(response)
 
 
 def test_replace_rules_dont_add(

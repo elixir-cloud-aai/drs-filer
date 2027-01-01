@@ -307,8 +307,9 @@ this way. The hooks are tested in `tests/test_docs_hooks.py`.
 ## Versioning and releases
 
 The project adopts the [semantic versioning](https://semver.org/) scheme for
-versioning. Currently the service is in beta stage, so the API may change
-without further notice.
+versioning. Until version 1.0.0, the service is in alpha stage: releases with
+a new minor version may have breaking changes, which their notes and
+[Upgrading](upgrading.md) list.
 
 The version is stored in Git tags (`vX.Y.Z`, pre-releases `vX.Y.ZrcN`):
 the package version is derived from them (via

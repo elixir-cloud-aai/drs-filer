@@ -17,7 +17,7 @@ A deployment of DRS-Filer consists of:
   owner roles of deleted objects) in the database `drsStore`.
 
 The app holds no state of its own besides the database: back up the
-database to back up a deployment, e.g., with `mongodump`.
+database to back up a deployment (see [Backups](#backups)).
 
 ## Server
 
@@ -47,7 +47,104 @@ an error page.
 The app logs to standard error, in the format of the section `log` of the
 configuration (`[<time>: <level>] <message> [<logger>]`), and Gunicorn its
 errors; there is no access log unless Gunicorn is started with
-`--access-logfile -`. With Docker Compose, `docker compose logs` shows them.
+`--access-logfile -`. Read them with `docker compose logs` or `kubectl logs`.
+
+At the default level `INFO`, each request to the API has a line with its
+method, route and client address, and successful ones another with the status of
+the response. Errors have a line at `ERROR` with the error response, which
+includes the status, and the exception with its traceback, on a single line.
+This holds for errors of clients, too, for example `401 Unauthorized` for
+requests without a token, `404 Not Found` for unknown objects, and `501 Not
+Implemented` for passport operations: such lines don't mean that the app is
+broken, so base alerts on the status, not on the level `ERROR`. Requests that
+don't match the API specification are logged at `INFO` instead (`Request
+rejected:`, with the invalid fields).
+
+To log errors without their tracebacks, set `exceptions.logging` in an overlay
+(or the Helm chart's `config` value). This also leaves out the tracebacks of
+internal errors (`500`), so set it back to look into these:
+
+```yaml
+exceptions:
+  logging: minimal
+```
+
+The values are `oneline` (the default), `regular` (tracebacks on several lines),
+`minimal` (only the type and message of the exception) and `none`.
+
+## Backups
+
+All state is in the database `drsStore`. Its collections belong together: the
+owners of objects are in `policy_rules`, not in `objects`, and the identifiers
+of deleted objects in `deleted_objects`. Always back up and restore the whole
+database. If you restore only the objects, their owners can't change them
+anymore, and others can register the identifiers of deleted ones.
+
+[`mongodump`](https://www.mongodb.com/docs/database-tools/mongodump/) reads one
+collection after the other, so an object registered meanwhile can end up in the
+backup without its owner. Stop the app during the dump, or use a backup method
+of MongoDB that takes consistent snapshots. With Docker Compose:
+
+```bash
+(umask 077 && docker compose stop drs-filer &&
+  docker compose exec -T mongodb mongodump --quiet --db drsStore --archive \
+  > drsStore.archive) && echo "Dump OK"
+docker compose start drs-filer
+```
+
+Keep the backup only if `Dump OK` is printed.
+
+To restore the backup, replacing the current data:
+
+```bash
+docker compose stop drs-filer &&
+  docker compose exec -T mongodb mongorestore --quiet --drop --archive \
+  < drsStore.archive && docker compose start drs-filer
+```
+
+If the restore fails, the app stays stopped, as the database may be incomplete:
+restore again before you start it.
+
+With the Helm chart, MongoDB needs its credentials, which its container has as
+environment variables. The commands are for the release `drs-filer` with one
+replica; if you have more, start that number. To back up:
+
+```bash
+(umask 077 && kubectl scale deploy/drs-filer -n <namespace> --replicas=0 &&
+  kubectl wait pod -n <namespace> --for=delete --timeout=120s \
+  -l app.kubernetes.io/instance=drs-filer,app.kubernetes.io/component=app &&
+  kubectl exec deploy/drs-filer-mongodb -n <namespace> -- sh -c \
+  'mongodump --quiet --db drsStore --archive \
+  -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" \
+  --authenticationDatabase admin' > drsStore.archive) && echo "Dump OK"
+kubectl scale deploy/drs-filer -n <namespace> --replicas=1
+```
+
+Keep the backup only if `Dump OK` is printed. If you interrupt the
+backup, run its last command yourself, as the app is stopped. To restore the
+backup:
+
+```bash
+kubectl scale deploy/drs-filer -n <namespace> --replicas=0 &&
+  kubectl wait pod -n <namespace> --for=delete --timeout=120s \
+  -l app.kubernetes.io/instance=drs-filer,app.kubernetes.io/component=app &&
+  kubectl exec -i deploy/drs-filer-mongodb -n <namespace> -- sh -c \
+  'mongorestore --quiet --drop --archive \
+  -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" \
+  --authenticationDatabase admin' < drsStore.archive \
+  && echo "Restore OK" \
+  && kubectl scale deploy/drs-filer -n <namespace> --replicas=1
+```
+
+If `kubectl wait` stops either block with `no matching resources found`, the app
+is stopped already: run the commands after it. If the restore fails, the app
+stays stopped, as the database may be incomplete: restore again before you start
+it.
+
+Backups contain the identifiers of users and the access URLs of objects, also
+those that need a login: store them where only operators can read them. Restore
+into the version of DRS-Filer that wrote the backup, or a later one (see
+[Upgrading](upgrading.md)).
 
 ## Image
 

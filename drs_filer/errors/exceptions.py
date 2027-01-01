@@ -52,10 +52,6 @@ class URLNotFound(NotFound):
     pass
 
 
-class ValidationError(Exception):
-    """Value or object is not compatible with required type or schema."""
-
-
 class OperationNotImplemented(HTTPError, _NotImplemented):
     """Raised for operations of the DRS specification that aren't implemented."""
 

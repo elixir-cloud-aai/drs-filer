@@ -55,8 +55,6 @@ repository), for example:
 
 ```yaml
 hostName: drs.example.org
-drsFiler:
-  tag: sha-0123456789abcdef0123456789abcdef01234567
 mongodb:
   auth:
     existingSecret: drs-filer-mongodb-credentials
@@ -100,10 +98,14 @@ pass them as environment variables from Secrets (`drsFiler.extraEnv`,
 ## Image
 
 The app image is `drsFiler.image` (default `docker.io/elixircloud/drs-filer`)
-with tag `drsFiler.tag`, which defaults to the chart's `appVersion`. In the
-repository, `version` and `appVersion` are placeholders, and `appVersion` is
-`dev`: the chart deploys the latest image of branch `dev`, which changes
-with every commit. Deployments should set the tag of a commit on `dev`
+with tag `drsFiler.tag`, which defaults to the chart's `appVersion`. Charts
+attached to [GitHub
+releases](https://github.com/elixir-cloud-aai/drs-filer/releases) have the
+release version as `version` and `appVersion`, so they deploy the image of
+their release. In the repository, both are placeholders, and `appVersion`
+is `dev`: the chart deploys the latest image of branch `dev`, which changes
+with every commit. Deployments from the repository should set the tag of a
+release (for example `{{ version }}`) or of a commit on `dev`
 (`sha-<commit>`, the full commit SHA) in the values file:
 
 ```yaml
@@ -111,11 +113,11 @@ drsFiler:
   tag: sha-0123456789abcdef0123456789abcdef01234567
 ```
 
-`drsFiler.image` may also include a tag or digest (e.g.,
-`docker.io/elixircloud/drs-filer:dev`, as in earlier charts); then
-`drsFiler.tag` must be empty. Charts packaged for releases set the release
-version as `version` and `appVersion`, so they deploy the image of their
-release.
+`drsFiler.image` may also include a tag or digest (for example
+`docker.io/elixircloud/drs-filer:{{ version }}`, as in earlier charts); then
+`drsFiler.tag` must be empty. See [Versioning and
+releases](https://drs-filer.readthedocs.io/en/latest/development/#versioning-and-releases)
+for the image tags.
 
 The image is pulled on every start of a pod (`drsFiler.imagePullPolicy:
 Always`), so that moving tags such as `dev` deploy the latest image; set
@@ -126,8 +128,8 @@ the nodes (e.g., with `kind load`).
 
 MongoDB requires authentication: create a Secret with its credentials in the
 namespace first, and set its name in `mongodb.auth.existingSecret` (see
-[Authentication](#authentication)); otherwise, rendering fails. E.g., with
-random passwords:
+[Authentication](#authentication)); otherwise, rendering fails. For example,
+with random passwords:
 
 ```bash
 kubectl create namespace <namespace>
@@ -138,9 +140,34 @@ kubectl create secret generic drs-filer-mongodb-credentials -n <namespace> \
     --from-literal=password="$(openssl rand -hex 24)"
 ```
 
-From the root of the repository, download the library chart (into
-`deployment/charts/`, the version locked in `Chart.lock`) and install the
-chart, with `drsFiler.tag` set in the values file (see [Image](#image)):
+Install the chart attached to a release (`drs-filer-{{ chart_version }}.tgz`
+of the latest release, `{{ version }}`), which sets the release's image. It
+is signed and has a build attestation: download and verify it before you
+install it (see [Verifying images and
+charts](https://drs-filer.readthedocs.io/en/latest/operations/#verifying-images-and-charts)
+for the signature check with cosign and the details).
+
+```bash
+gh release download v{{ version }} --repo elixir-cloud-aai/drs-filer \
+    --pattern 'drs-filer-{{ chart_version }}.tgz*'
+gh attestation verify drs-filer-{{ chart_version }}.tgz \
+    --repo elixir-cloud-aai/drs-filer \
+    --signer-workflow elixir-cloud-aai/drs-filer/.github/workflows/release.yml \
+    --source-ref refs/tags/v{{ version }}
+```
+
+If the verification succeeds, install the chart:
+
+```bash
+helm install drs-filer drs-filer-{{ chart_version }}.tgz -n <namespace> \
+    -f values-prod.yaml
+```
+
+The package contains the library chart. To install the chart from the
+`deployment` folder of the repository instead (for example to test changes of
+the chart), download the library chart (into `charts/`, the version locked in
+`Chart.lock`), and set `drsFiler.tag` (see [Image](#image)), as the chart
+deploys the moving `dev` image otherwise:
 
 ```bash
 helm dependency build deployment
@@ -150,7 +177,7 @@ helm install drs-filer deployment -n <namespace> -f values-prod.yaml
 `<namespace>` is the namespace to deploy to; `drs-filer` is the name of the
 release, which is referenced when upgrading or uninstalling. Helm prints the
 app's URL and a test request after installing (`helm get notes drs-filer -n
-<namespace>` shows them again; `helm show values deployment` prints the
+<namespace>` shows them again; `helm show values <chart>` prints the
 defaults).
 
 ## Names and labels
@@ -562,11 +589,13 @@ and so serve and change each other's objects.
 ## Upgrades
 
 Change the values file (e.g., `config` for the config, `drsFiler.tag` for
-the image) and upgrade the release, from the root of the repository:
+the image of a chart from the repository) and upgrade the release, with the
+chart of a release, downloaded and verified as when installing (or
+`deployment`, from the repository):
 
 ```bash
-helm dependency build deployment
-helm upgrade drs-filer deployment -n <namespace> -f values-prod.yaml
+helm upgrade drs-filer drs-filer-{{ chart_version }}.tgz -n <namespace> \
+    -f values-prod.yaml
 ```
 
 Upgrade with the values file (`-f`), not with `--reuse-values`, which would

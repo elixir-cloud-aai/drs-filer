@@ -27,6 +27,14 @@ HTTP API, see [API](api.md) and the Swagger UI of a deployment.
 
 ::: drs_filer.ga4gh.drs.endpoints.service_info
 
+## Access control
+
+::: drs_filer.ga4gh.drs.permissions
+
+::: drs_filer.ga4gh.drs.access_urls
+
+::: drs_filer.ga4gh.drs.authorizations
+
 ## Errors
 
 ::: drs_filer.errors.exceptions

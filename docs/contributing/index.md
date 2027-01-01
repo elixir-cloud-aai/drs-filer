@@ -33,12 +33,13 @@ guide](https://github.com/elixir-cloud-aai/.github/blob/main/CONTRIBUTING.md#cit
 of the organisation; open a pull request to add or correct your entry. CI
 validates the file (`cffconvert --validate`, job `lint`).
 
-The file has no `version` and `date-released` yet: shortly before each
-release, the release-prep pull request sets both with `python
-scripts/citation.py set <version>` (the version `X.Y.Z`, without the `v` of
-the tag); `python scripts/citation.py check <version>` checks them. Once a
-release is archived on Zenodo, a follow-up pull request adds the concept DOI,
-which always resolves to the latest version, and a DOI badge to the README.
+Its `version` and `date-released` are those of the latest release (the file
+has neither before the first one): shortly before each release, the
+release-prep pull request sets both with `python scripts/citation.py set
+<version>` (the version `X.Y.Z`, without the `v` of the tag); `python
+scripts/citation.py check <version>` checks them. Once the first release is
+archived on Zenodo, a follow-up pull request adds the concept DOI, which
+always resolves to the latest version, and a DOI badge to the README.
 
 ## Python guidelines
 

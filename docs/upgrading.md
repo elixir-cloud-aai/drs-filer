@@ -464,27 +464,34 @@ db.getSiblingDB("drsStore").objects.updateMany(
 ## Access tokens for writes
 
 !!! warning "Breaking changes"
-    Writes need an access token of an admin, and the app refuses to start
-    without an identity provider and an admin group.
+    Writes need an access token, and the app refuses to start without an
+    identity provider, and without an admin group unless
+    `require_admin: false` is set.
 
 Registering, replacing and deleting objects and access methods, and
 posting the service info (`POST /objects/register`, `PUT` and `DELETE
 /objects/{object_id}`, `DELETE /objects/{object_id}/access/{access_id}`,
 `POST /service-info`), need an access token (#94; see [Access
 control](access-control.md)). Without a valid one, they get `401
-Unauthorized`; with the token of a user who isn't an admin, `403
-Forbidden`. Reads stay public (except access URLs, see [Login for access
-URLs](#login-for-access-urls)). Before upgrading:
+Unauthorized`; with the token of a user who may not do so, `403 Forbidden`.
+Any user can register objects, and change those they own; maintainers can
+delete access methods (see [Owners of objects](#owners-of-objects)); the rest,
+including listing the objects, is for admins. Other reads stay public (except
+access URLs, see [Login for access URLs](#login-for-access-urls)). Before
+upgrading:
 
 1. Choose the identity provider, register a client for the apps or
    scripts that write (e.g., a portal or a client for scripts), and create
-   an admin group (or entitlement) for the users who may write.
+   an admin group (or entitlement) for the users who may change all
+   objects. Decide who may register objects: by default, any user of the
+   identity provider (see [Who may register
+   objects](configuration.md#who-may-register-objects)).
 2. Set them in your overlay or the Helm chart's `config` value (see
    [Deployment configuration](configuration.md#deployment-configuration)):
    `security.auth.issuers`, `security.auth.audience`,
    `security.access_control.claim_groups` and
-   `security.access_control.group_mapping` (or `require_admin: false`, so
-   that nobody can write). Without them, the app refuses to start, and the
+   `security.access_control.group_mapping` (or `require_admin: false`, to
+   run without admins). Without them, the app refuses to start, and the
    chart refuses to render: add them to the `config` value of your values
    file (see the example in [Configuration](deployment.md#configuration) of
    the chart's README).

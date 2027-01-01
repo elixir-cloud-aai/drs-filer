@@ -17,8 +17,9 @@ security:
     # other app of that provider are accepted too
     verify_audience: False
   access_control:
-    # Start without admin groups (nobody can write until one is mapped in an
-    # overlay of your own)
+    # Start without admin groups: until one is mapped in an overlay of your
+    # own, nobody can change objects of others, list the objects or post the
+    # service info (any user of your identity provider can register objects)
     require_admin: False
     # The claim with the groups of users (an example; set that of your
     # identity provider in an overlay of your own)
