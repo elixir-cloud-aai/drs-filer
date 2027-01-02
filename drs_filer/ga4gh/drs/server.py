@@ -41,6 +41,7 @@ from drs_filer.ga4gh.drs.endpoints.register_objects import (
     INTERNAL_FIELDS,
     UPDATED_AT,
     Registration,
+    ends_millisecond,
     now,
     register_object,
 )
@@ -329,6 +330,7 @@ def PostServiceInfo() -> tuple[None, int, dict[str, Any]]:
 
 
 @log_traffic
+@ends_millisecond
 @invalidates_object_stats
 def DeleteObject(object_id: str) -> str:
     """Delete DRS object, and reserve its identifier for its owners.
@@ -548,6 +550,7 @@ def _check_put(object_id: str, exists: bool, reserved: bool = False) -> bool:
 
 
 @log_traffic
+@ends_millisecond
 @invalidates_object_stats
 def RegisterObject() -> str:
     """Register new DRS object.
@@ -655,6 +658,7 @@ def OptionsBulkObject() -> dict[str, Any]:
 
 
 @log_traffic
+@ends_millisecond
 @invalidates_object_stats
 def PutObject(object_id: str) -> str:
     """Add/replace DRS object with a user-supplied ID.

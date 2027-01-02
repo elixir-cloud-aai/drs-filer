@@ -226,6 +226,13 @@ that applies once it is deleted; deleting it again completes it. If a
 registered object is deleted while its owner is granted, the former
 owners keep their claim.
 
+Registering, replacing and deleting an object answer only once the current
+millisecond is over (at most about a millisecond later), so that the next
+request of a client that waits for the answer isn't refused. Requests sent
+earlier (for example to delete an object as soon as others can read it), or
+answered by a pod whose clock is behind, may still get `409`, or `403` when
+they register a deleted identifier again; retry them.
+
 The owner roles left on a reserved identifier name users (their
 identifiers), groups and service clients; so does the reservation while a
 request that registers the identifier again holds its claim (the roles
