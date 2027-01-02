@@ -330,8 +330,8 @@ def PostServiceInfo() -> tuple[None, int, dict[str, Any]]:
 
 
 @log_traffic
-@invalidates_object_stats
 @ends_millisecond
+@invalidates_object_stats
 def DeleteObject(object_id: str) -> str:
     """Delete DRS object, and reserve its identifier for its owners.
 
@@ -550,8 +550,8 @@ def _check_put(object_id: str, exists: bool, reserved: bool = False) -> bool:
 
 
 @log_traffic
-@invalidates_object_stats
 @ends_millisecond
+@invalidates_object_stats
 def RegisterObject() -> str:
     """Register new DRS object.
 
@@ -658,8 +658,8 @@ def OptionsBulkObject() -> dict[str, Any]:
 
 
 @log_traffic
-@invalidates_object_stats
 @ends_millisecond
+@invalidates_object_stats
 def PutObject(object_id: str) -> str:
     """Add/replace DRS object with a user-supplied ID.
 

@@ -20,7 +20,7 @@ import yaml
 
 from drs_filer.app import create_app
 from drs_filer.ga4gh.drs import permissions, server
-from drs_filer.ga4gh.drs.endpoints import register_objects
+from drs_filer.ga4gh.drs.endpoints import register_objects, service_info
 from drs_filer.utils import DB
 from tests.api.test_auth import NOAUTH_OVERLAY, _docs_example
 from tests.api.test_ownership import (
@@ -380,6 +380,31 @@ def test_immediate_reuse(
     assert response.status_code == 200, body(response)
     response = client.delete(f"{OBJECTS}/{body(response)}", headers=make_headers(USER))
     assert response.status_code == 200, body(response)
+
+
+def test_stats_stale_before_wait(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The kept stats are stale before the wait for the next millisecond.
+
+    Otherwise, the service info would still count without the write then.
+
+    Args:
+        client: Test client.
+        monkeypatch: Patch of the wait.
+    """
+    events: list[str] = []
+    monkeypatch.setattr(
+        service_info, "invalidate_object_stats", lambda: events.append("stale")
+    )
+    monkeypatch.setattr(register_objects, "sleep", lambda _: events.append("wait"))
+    assert _put(client, USER).status_code == 200
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 200
+    response = client.post(
+        f"{OBJECTS}/register", json=drs_object(), headers=make_headers(USER)
+    )
+    assert response.status_code == 200, body(response)
+    assert events == ["stale", "wait"] * 3
 
 
 @pytest.mark.parametrize("microsecond", [0, 999])
