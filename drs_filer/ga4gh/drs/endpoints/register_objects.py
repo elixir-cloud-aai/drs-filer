@@ -3,7 +3,9 @@
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+import functools
 import logging
+from time import sleep
 from typing import Any, NamedTuple
 
 from foca.utils.logging import escape_log_value
@@ -56,6 +58,41 @@ def now() -> datetime:
     """
     time = datetime.now(UTC)
     return time.replace(microsecond=time.microsecond // 1000 * 1000)
+
+
+def ends_millisecond[**P, R](func: Callable[P, R]) -> Callable[P, R]:
+    """Decorate the controllers that store when objects are added or deleted.
+
+    They return once the millisecond of the times they stored (cf. `now()`)
+    is over (at most about a millisecond later), so that a request sent after
+    their response starts in a later one. Otherwise, it would be refused, as
+    requests that start in the millisecond of a stored time count as started
+    before it (cf. `drs_filer.ga4gh.drs.permissions.check_started_after()`).
+
+    Args:
+        func: Controller.
+
+    Returns:
+        The controller, which waits before it returns (not if it fails).
+    """
+
+    @functools.wraps(func)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        """Call the controller, then wait for the next millisecond.
+
+        Args:
+            *args: Positional arguments of the controller.
+            **kwargs: Keyword arguments of the controller.
+
+        Returns:
+            The return value of the controller.
+        """
+        result = func(*args, **kwargs)
+        # Once, not until the clock shows it, which may be set back meanwhile
+        sleep((1000 - datetime.now(UTC).microsecond % 1000) / 1_000_000)
+        return result
+
+    return wrapper
 
 
 @contextmanager

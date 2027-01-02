@@ -7,7 +7,7 @@ the deleted object don't act on an object registered again with the
 identifier (see "Deleted identifiers" in `docs/access-control.md`).
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
 
@@ -299,6 +299,130 @@ def test_without_authentication(
     assert noauth.put(PATH, json=drs_object()).status_code == 200
     assert _reservations(mongo_client) == []
     assert objects.count_documents({"id": OBJECT_ID}) == 1
+
+
+class _Clock:
+    """Clock that stands still, except while the app sleeps.
+
+    Attributes:
+        time: Current time.
+    """
+
+    def __init__(self, time: datetime) -> None:
+        """Set the clock.
+
+        Args:
+            time: Current time.
+        """
+        self.time = time
+
+    def now(self, tz: tzinfo | None = None) -> datetime:
+        """Get the current time, in place of `datetime.now()`.
+
+        Args:
+            tz: Time zone.
+
+        Returns:
+            Current time.
+        """
+        return self.time.astimezone(tz)
+
+    def sleep(self, seconds: float) -> None:
+        """Advance the clock, in place of `time.sleep()`.
+
+        Args:
+            seconds: Seconds to advance it by.
+        """
+        self.time += timedelta(seconds=seconds)
+
+
+@pytest.fixture(params=[0, 1, 500, 999])
+def clock(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> _Clock:
+    """Stop the clock of the app, at some microsecond of a millisecond.
+
+    Args:
+        request: Request of the fixture, with the microsecond.
+        monkeypatch: Patch of the clock.
+
+    Returns:
+        The clock.
+    """
+    clock = _Clock(datetime(2026, 1, 1, microsecond=request.param, tzinfo=UTC))
+    for module in (permissions, register_objects):
+        monkeypatch.setattr(module, "datetime", clock)
+    monkeypatch.setattr(register_objects, "sleep", clock.sleep)
+    return clock
+
+
+@pytest.mark.usefixtures("clock")
+def test_immediate_reuse(
+    client: FlaskClient, mongo_client: MongoClient[dict[str, Any]]
+) -> None:
+    """Requests sent right after the answer to another one aren't refused.
+
+    Even if no time passes between the requests, an object can be deleted
+    right after it is registered (with `PUT` or `POST`), and its identifier
+    registered again right after the deletion.
+
+    Args:
+        client: Test client.
+        mongo_client: MongoDB client.
+    """
+    for _ in range(2):
+        response = _put(client, USER)
+        assert response.status_code == 200, body(response)
+        response = client.delete(PATH, headers=make_headers(USER))
+        assert response.status_code == 200, body(response)
+    assert [r["id"] for r in _reservations(mongo_client)] == [OBJECT_ID]
+    response = client.post(
+        f"{OBJECTS}/register", json=drs_object(), headers=make_headers(USER)
+    )
+    assert response.status_code == 200, body(response)
+    response = client.delete(f"{OBJECTS}/{body(response)}", headers=make_headers(USER))
+    assert response.status_code == 200, body(response)
+
+
+@pytest.mark.parametrize("microsecond", [0, 999])
+def test_equal_times_refused(
+    client: FlaskClient,
+    objects: Collection[dict[str, Any]],
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    microsecond: int,
+) -> None:
+    """Requests that started in the millisecond of a stored time are refused.
+
+    The stored time doesn't tell which came first, so an object registered
+    in that millisecond counts as registered after the request started, and
+    a reservation as made after it.
+
+    Args:
+        client: Test client.
+        objects: Collection `objects`.
+        mongo_client: MongoDB client.
+        monkeypatch: Patch of the start of the requests.
+        microsecond: When in the millisecond the requests started.
+    """
+
+    def start_at(stored: datetime) -> None:
+        started = stored.replace(tzinfo=UTC) + timedelta(microseconds=microsecond)
+        monkeypatch.setattr(permissions, "request_started", lambda: started)
+
+    assert _put(client, USER).status_code == 200
+    registered = objects.find_one({"id": OBJECT_ID})
+    assert registered is not None
+    start_at(registered[register_objects.CREATED_AT])
+    response = client.delete(PATH, headers=make_headers(USER))
+    assert response.status_code == 409, body(response)
+    assert objects.find_one({"id": OBJECT_ID}) == registered
+    monkeypatch.undo()
+    assert client.delete(PATH, headers=make_headers(USER)).status_code == 200
+    reservations = _reservations(mongo_client)
+    start_at(reservations[0]["deleted_at"])
+    response = _put(client, USER)
+    assert response.status_code == 403, body(response)
+    assert objects.count_documents({}) == 0
+    assert _reservations(mongo_client) == reservations
 
 
 def test_reuse_fails(
